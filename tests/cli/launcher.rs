@@ -338,6 +338,22 @@ exit 28
         }
         Ok(())
     })?;
+    let date = plugin.path().join("date");
+    std::fs::write(
+        &date,
+        r#"#!/bin/sh
+if mkdir "$PLUGIN_DATA/clock-step" 2>/dev/null; then
+  echo 2000
+else
+  echo 1000
+fi
+"#,
+    )?;
+    std::fs::set_permissions(&date, std::fs::Permissions::from_mode(0o755))?;
+    let stepped = run("session-end")?;
+    assert!(!stepped.status.success() && stepped.stdout.is_empty());
+    assert!(String::from_utf8(stepped.stderr)?.contains("was not downloaded"));
+
     let log = std::fs::read_to_string(data.path().join("attempts"))?;
     let args = log.lines().collect::<Vec<_>>();
     let budgets = args
@@ -345,9 +361,9 @@ exit 28
         .filter(|pair| pair[0] == "--max-time")
         .map(|pair| pair[1].parse::<u64>())
         .collect::<Result<Vec<_>, _>>()?;
-    assert!(matches!(budgets.as_slice(), [1..=12, 1..=6]), "{log}");
+    assert!(matches!(budgets.as_slice(), [1..=12, 1..=6, 1]), "{log}");
     for flag in ["--parallel", "--fail-early"] {
-        assert_eq!(args.iter().filter(|arg| **arg == flag).count(), 2, "{log}");
+        assert_eq!(args.iter().filter(|arg| **arg == flag).count(), 3, "{log}");
     }
     let dir = data
         .path()

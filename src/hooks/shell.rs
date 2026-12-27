@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     io::ErrorKind,
     path::{Path, PathBuf},
 };
@@ -67,6 +67,15 @@ enum ExitStatus {
     Unknown,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OverwriteMode {
+    Force,
+    NoClobber,
+    Interactive,
+    RequireAbsent,
+    FailUnresolvedIfExists,
+}
+
 #[derive(Default)]
 pub struct ShellAnalysis {
     pub read_only: bool,
@@ -74,78 +83,153 @@ pub struct ShellAnalysis {
     pub removed_paths: Vec<PathBuf>,
     pub proposed_contents: Vec<(PathBuf, String)>,
     pub problems: Vec<ShellProblem>,
-    staged: HashMap<PathBuf, String>,
+    live_fs: bool,
+    staged: HashMap<PathBuf, (PathBuf, String)>,
     staged_order: Vec<PathBuf>,
-    directories: BTreeSet<PathBuf>,
-    concealed: HashMap<PathBuf, PathBuf>,
+    directories: BTreeMap<PathBuf, PathBuf>,
+    concealed: HashMap<PathBuf, (PathBuf, PathBuf)>,
+    removed_keys: Vec<PathBuf>,
     untracked: HashSet<PathBuf>,
+    git_added: HashMap<PathBuf, PathBuf>,
     uncertain_index: bool,
     unresolved_cd: Option<usize>,
     status: ExitStatus,
 }
 
 impl ShellAnalysis {
-    fn is_directory(&self, path: &Path) -> Result<bool> {
-        if self.directories.contains(path) {
-            return Ok(true);
+    fn for_cwd(cwd: &Path) -> Self {
+        let live_fs = match std::fs::symlink_metadata(cwd) {
+            Ok(meta) => meta.is_dir(),
+            Err(_) => false,
+        };
+        Self {
+            live_fs,
+            ..Self::default()
         }
-        if self.staged.contains_key(path) || self.was_removed(path) {
+    }
+
+    fn is_directory(&self, path: &Path) -> Result<bool> {
+        let id = crate::repo::entry_identity(path)?;
+        if id.non_dir_ancestor {
             return Ok(false);
         }
-        match std::fs::symlink_metadata(path) {
+        if self.directories.contains_key(&id.key) {
+            return Ok(true);
+        }
+        if self.staged.contains_key(&id.key) || self.was_removed_key(&id.key) {
+            return Ok(false);
+        }
+        match std::fs::symlink_metadata(&id.resolved) {
             Ok(meta) => Ok(meta.is_dir()),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                Ok(false)
+            }
             Err(e) => Err(e).with_context(|| format!("checking {}", path.display())),
         }
     }
 
+    fn entry_exists(&self, path: &Path) -> Result<bool> {
+        let id = crate::repo::entry_identity(path)?;
+        if id.non_dir_ancestor {
+            return Ok(false);
+        }
+        if self.staged.contains_key(&id.key)
+            || self.directories.contains_key(&id.key)
+            || self.concealed.contains_key(&id.key)
+        {
+            return Ok(true);
+        }
+        if self.was_removed_key(&id.key) {
+            return Ok(false);
+        }
+        if !self.live_fs {
+            return Ok(false);
+        }
+        match std::fs::symlink_metadata(&id.resolved) {
+            Ok(_) => Ok(true),
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                Ok(false)
+            }
+            Err(e) => Err(e).with_context(|| format!("checking {}", path.display())),
+        }
+    }
+
+    fn parent_is_directory(&self, id: &crate::repo::EntryIdentity) -> Result<bool> {
+        if !self.live_fs {
+            return Ok(true);
+        }
+        if id.non_dir_ancestor {
+            return Ok(false);
+        }
+        let Some(parent) = id.resolved.parent() else {
+            return Ok(false);
+        };
+        self.is_directory(parent)
+    }
+
     fn stage_remove(&mut self, path: PathBuf, scope: RemovalScope) -> Result<()> {
-        let path = crate::repo::entry_path(&path)?;
-        if scope == RemovalScope::File && self.is_directory(&path)? {
+        let id = crate::repo::entry_identity(&path)?;
+        if scope == RemovalScope::File && self.is_directory(&id.resolved)? {
             self.problems.push(ShellProblem::UnresolvedEffects {
                 detail: format!(
                     "file-only operation cannot remove directory {}",
-                    path.display()
+                    id.resolved.display()
                 ),
             });
             return Ok(());
         }
-        self.directories.retain(|entry| !entry.starts_with(&path));
-        self.concealed.retain(|entry, _| !entry.starts_with(&path));
-        self.staged.retain(|staged, _| !staged.starts_with(&path));
-        self.removed_paths.push(path);
+        self.directories.retain(|key, _| !key.starts_with(&id.key));
+        self.concealed.retain(|key, _| !key.starts_with(&id.key));
+        self.staged.retain(|key, _| !key.starts_with(&id.key));
+        self.removed_keys.push(id.key);
+        self.removed_paths.push(id.resolved);
         Ok(())
     }
 
-    fn was_removed(&self, path: &Path) -> bool {
-        self.removed_paths
+    fn was_removed_key(&self, key: &Path) -> bool {
+        self.removed_keys
             .iter()
-            .any(|target| path.starts_with(target))
+            .any(|target| key.starts_with(target))
     }
 
-    fn stage_write(&mut self, path: PathBuf, content: String, append: bool) -> Result<()> {
-        let path = crate::repo::entry_path(&path)?;
+    fn was_removed(&self, path: &Path) -> Result<bool> {
+        Ok(self.was_removed_key(&crate::repo::entry_identity(path)?.key))
+    }
+
+    fn staged_content(&self, path: &Path) -> Result<Option<&str>> {
+        Ok(self
+            .staged
+            .get(&crate::repo::entry_identity(path)?.key)
+            .map(|(_, text)| text.as_str()))
+    }
+
+    fn stage_write(&mut self, path: PathBuf, content: String, append: bool) -> Result<bool> {
+        let id = crate::repo::entry_identity(&path)?;
+        if !self.parent_is_directory(&id)? || (self.live_fs && self.is_directory(&id.resolved)?) {
+            self.status = ExitStatus::Failure;
+            return Ok(false);
+        }
         let proposed = if append {
-            let existing = match self.staged.get(&path) {
-                Some(prev) => prev.clone(),
-                None if self.was_removed(&path) => String::new(),
-                None => read_existing_for_append(&path)?,
+            let existing = match self.staged.get(&id.key) {
+                Some((_, prev)) => prev.clone(),
+                None if self.was_removed_key(&id.key) => String::new(),
+                None => read_existing_for_append(&id.resolved)?,
             };
             format!("{existing}{content}")
         } else {
             content
         };
-        if !self.staged.contains_key(&path) {
-            self.staged_order.push(path.clone());
+        if !self.staged.contains_key(&id.key) {
+            self.staged_order.push(id.key.clone());
         }
-        self.concealed.remove(&path);
-        self.staged.insert(path, proposed);
-        Ok(())
+        self.concealed.remove(&id.key);
+        self.staged.insert(id.key, (id.resolved, proposed));
+        Ok(true)
     }
 
     fn check_concealed(&self) -> Result<()> {
         use crate::{inventory::selection::Selection, repo::Repo};
-        let roots: BTreeSet<_> = self.concealed.values().collect();
+        let roots: BTreeSet<_> = self.concealed.values().map(|(_, root)| root).collect();
         for root in roots {
             let repo =
                 Repo::discover_readonly(root)?.context("missing directory move configuration")?;
@@ -158,14 +242,14 @@ impl ShellAnalysis {
             let removed: Vec<_> = self.removed_paths.iter().filter_map(relative).collect();
             let writes: Vec<_> = self
                 .staged
-                .iter()
+                .values()
                 .filter_map(|(path, text)| Some((relative(path)?, text.as_bytes())))
                 .collect();
             selection.apply_rules(
                 removed.iter().map(String::as_str),
                 writes.iter().map(|(rel, bytes)| (rel.as_str(), *bytes)),
             )?;
-            for (path, origin) in &self.concealed {
+            for (path, origin) in self.concealed.values() {
                 if origin == root
                     && selection
                         .includes(&relative(path).context("redirected move destination")?)?
@@ -198,8 +282,8 @@ impl ShellAnalysis {
         self.targets = dedup_paths(std::mem::take(&mut self.targets));
         self.removed_paths = dedup_paths(std::mem::take(&mut self.removed_paths));
         let mut out = Vec::with_capacity(self.staged_order.len());
-        for path in std::mem::take(&mut self.staged_order) {
-            if let Some(content) = self.staged.remove(&path) {
+        for key in std::mem::take(&mut self.staged_order) {
+            if let Some((path, content)) = self.staged.remove(&key) {
                 out.push((path, content));
             }
         }
@@ -787,7 +871,7 @@ fn js_eval_write_analysis(code: &str, dir: &Path, out: &mut ShellAnalysis) -> Re
                     {
                         let dst = dir.join(dst_raw);
                         out.targets.push(dst.clone());
-                        stage_move(src, dst, out)?;
+                        stage_move(src, dst, OverwriteMode::Force, out)?;
                     } else {
                         out.stage_remove(src, RemovalScope::File)?;
                     }
@@ -807,7 +891,7 @@ fn js_eval_write_analysis(code: &str, dir: &Path, out: &mut ShellAnalysis) -> Re
                     let dst = dir.join(dst_raw);
                     out.targets.push(dst.clone());
                     if let Some(src_raw) = src.as_deref() {
-                        stage_copy_source(&dir.join(src_raw), dst, out)?;
+                        stage_copy_source(&dir.join(src_raw), dst, OverwriteMode::Force, out)?;
                     }
                 }
             }
@@ -842,75 +926,1141 @@ fn unescape_python_string(inner: &str) -> String {
     out
 }
 
-fn python_string_literal(node: tree_sitter::Node<'_>, source: &str) -> Option<String> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PyModule {
+    Os,
+    Pathlib,
+    Shutil,
+    Io,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PathMethod {
+    Unlink,
+    Rmdir,
+    Rename,
+    Replace,
+    WriteText,
+    WriteBytes,
+    Touch,
+    Mkdir,
+    Open,
+    Joinpath,
+    WithName,
+    WithSuffix,
+    Link,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum PyCallable {
+    PathCtor,
+    Open,
+    OsRemove,
+    OsRename,
+    OsReplace,
+    OsRmdir,
+    OsMkdir,
+    ShutilMove,
+    ShutilRmtree,
+    ShutilCopy,
+    BoundPathMethod {
+        receiver: Option<PathBuf>,
+        method: PathMethod,
+    },
+    BoundHandleWrite {
+        target: Option<PathBuf>,
+        append: bool,
+        lines: bool,
+    },
+    BoundStrMethod,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum PyVal {
+    Str(String),
+    Bytes(String),
+    Path(Option<PathBuf>),
+    Handle {
+        target: Option<PathBuf>,
+        append: bool,
+    },
+    Callable(PyCallable),
+    Module(PyModule),
+    Tuple(Vec<PyVal>),
+    Unknown,
+}
+
+impl PyVal {
+    fn join(&self, other: &Self) -> Self {
+        if self == other {
+            self.clone()
+        } else {
+            PyVal::Unknown
+        }
+    }
+}
+
+fn decode_python_string_node(node: tree_sitter::Node<'_>, source: &str) -> Option<PyVal> {
     if node.kind() != "string" {
+        return None;
+    }
+    let mut cursor = node.walk();
+    if node
+        .named_children(&mut cursor)
+        .any(|child| child.kind() == "interpolation")
+    {
         return None;
     }
     let raw = node.utf8_text(source.as_bytes()).ok()?;
     let prefix_len = raw
         .bytes()
-        .take_while(|b| matches!(b, b'r' | b'R' | b'u' | b'U' | b'b' | b'B'))
+        .take_while(|b| matches!(b, b'r' | b'R' | b'u' | b'U' | b'b' | b'B' | b'f' | b'F'))
         .count();
-    let is_raw = raw[..prefix_len].contains(['r', 'R']);
+    let prefix = &raw[..prefix_len];
+    let is_raw = prefix.contains(['r', 'R']);
+    let is_bytes = prefix.contains(['b', 'B']);
     let trimmed = &raw[prefix_len..];
     for quote in ["\"\"\"", "'''", "\"", "'"] {
         if let Some(inner) = trimmed
             .strip_prefix(quote)
             .and_then(|s| s.strip_suffix(quote))
         {
-            return Some(if is_raw {
+            let value = if is_raw {
                 inner.to_string()
             } else {
                 unescape_python_string(inner)
+            };
+            return Some(if is_bytes {
+                PyVal::Bytes(value)
+            } else {
+                PyVal::Str(value)
             });
         }
     }
     None
 }
 
-fn python_open_write_target(
-    call_node: tree_sitter::Node<'_>,
+fn py_as_path(val: &PyVal, dir: &Path) -> Option<PathBuf> {
+    match val {
+        PyVal::Str(s) if !is_dev_null_or_fd(s) => Some(dir.join(s)),
+        PyVal::Path(Some(p)) => Some(p.clone()),
+        _ => None,
+    }
+}
+
+fn py_is_dev_null(val: &PyVal) -> bool {
+    matches!(val, PyVal::Str(s) if is_dev_null_or_fd(s))
+}
+
+fn py_module_attr(module: PyModule, attr: &str) -> PyVal {
+    match (module, attr) {
+        (PyModule::Os, "remove" | "unlink") => PyVal::Callable(PyCallable::OsRemove),
+        (PyModule::Os, "rename") => PyVal::Callable(PyCallable::OsRename),
+        (PyModule::Os, "replace") => PyVal::Callable(PyCallable::OsReplace),
+        (PyModule::Os, "rmdir" | "removedirs") => PyVal::Callable(PyCallable::OsRmdir),
+        (PyModule::Os, "mkdir" | "makedirs") => PyVal::Callable(PyCallable::OsMkdir),
+        (PyModule::Pathlib, "Path" | "PurePath" | "PosixPath" | "WindowsPath") => {
+            PyVal::Callable(PyCallable::PathCtor)
+        }
+        (PyModule::Shutil, "move") => PyVal::Callable(PyCallable::ShutilMove),
+        (PyModule::Shutil, "rmtree") => PyVal::Callable(PyCallable::ShutilRmtree),
+        (PyModule::Shutil, "copy" | "copy2" | "copyfile" | "copytree") => {
+            PyVal::Callable(PyCallable::ShutilCopy)
+        }
+        (PyModule::Io, "open") => PyVal::Callable(PyCallable::Open),
+        _ => PyVal::Unknown,
+    }
+}
+
+fn py_path_method(attr: &str) -> Option<PathMethod> {
+    Some(match attr {
+        "unlink" => PathMethod::Unlink,
+        "rmdir" => PathMethod::Rmdir,
+        "rename" => PathMethod::Rename,
+        "replace" => PathMethod::Replace,
+        "write_text" => PathMethod::WriteText,
+        "write_bytes" => PathMethod::WriteBytes,
+        "touch" => PathMethod::Touch,
+        "mkdir" => PathMethod::Mkdir,
+        "open" => PathMethod::Open,
+        "joinpath" => PathMethod::Joinpath,
+        "with_name" => PathMethod::WithName,
+        "with_suffix" => PathMethod::WithSuffix,
+        "symlink_to" | "hardlink_to" => PathMethod::Link,
+        _ => return None,
+    })
+}
+
+fn py_module_from_name(name: &str) -> Option<PyModule> {
+    match name {
+        "os" => Some(PyModule::Os),
+        "pathlib" => Some(PyModule::Pathlib),
+        "shutil" => Some(PyModule::Shutil),
+        "io" => Some(PyModule::Io),
+        _ => None,
+    }
+}
+
+fn bind_py_target(
+    lhs: tree_sitter::Node<'_>,
+    val: &PyVal,
     code: &str,
-    dir: &Path,
-) -> Option<(Option<PathBuf>, bool)> {
-    if call_node.kind() != "call" {
-        return None;
-    }
-    let func = call_node.child_by_field_name("function")?;
-    let func_text = func.utf8_text(code.as_bytes()).ok()?;
-    if func_text != "open" {
-        return None;
-    }
-    let args_node = call_node.child_by_field_name("arguments")?;
-    let mut pos_args = Vec::new();
-    let mut kw_mode: Option<String> = None;
-    let mut cursor = args_node.walk();
-    for child in args_node.named_children(&mut cursor) {
-        if child.kind() == "keyword_argument" {
-            if let (Some(k), Some(v)) = (
-                child.child_by_field_name("name"),
-                child.child_by_field_name("value"),
-            ) && k.utf8_text(code.as_bytes()).ok() == Some("mode")
-            {
-                kw_mode = python_string_literal(v, code);
+    env: &mut HashMap<String, PyVal>,
+) {
+    match lhs.kind() {
+        "identifier" => {
+            if let Ok(name) = lhs.utf8_text(code.as_bytes()) {
+                env.insert(name.to_owned(), val.clone());
             }
-        } else {
-            pos_args.push(child);
+        }
+        "as_pattern_target" => {
+            if let Some(child) = lhs.named_child(0) {
+                bind_py_target(child, val, code, env);
+            } else if let Ok(name) = lhs.utf8_text(code.as_bytes()) {
+                let trimmed = name.trim();
+                if !trimmed.is_empty() {
+                    env.insert(trimmed.to_owned(), val.clone());
+                }
+            }
+        }
+        "pattern_list" | "tuple_pattern" | "list_pattern" => {
+            let mut cursor = lhs.walk();
+            let targets: Vec<_> = lhs.named_children(&mut cursor).collect();
+            if let PyVal::Tuple(items) = val
+                && items.len() == targets.len()
+            {
+                for (target, item) in targets.into_iter().zip(items.iter()) {
+                    bind_py_target(target, item, code, env);
+                }
+            } else {
+                for target in targets {
+                    bind_py_target(target, &PyVal::Unknown, code, env);
+                }
+            }
+        }
+        _ => {
+            let mut cursor = lhs.walk();
+            for child in lhs.named_children(&mut cursor) {
+                bind_py_target(child, &PyVal::Unknown, code, env);
+            }
         }
     }
-    let mode = pos_args
-        .get(1)
-        .and_then(|n| python_string_literal(*n, code))
-        .or(kw_mode)?;
-    if !mode.chars().any(|c| matches!(c, 'w' | 'a' | 'x' | '+')) {
-        return None;
+}
+
+fn invalidate_py_assigned_names(
+    node: tree_sitter::Node<'_>,
+    code: &str,
+    env: &mut HashMap<String, PyVal>,
+) {
+    let mut stack = vec![node];
+    while let Some(cur) = stack.pop() {
+        match cur.kind() {
+            "assignment" | "augmented_assignment" => {
+                if let Some(lhs) = cur.child_by_field_name("left") {
+                    bind_py_target(lhs, &PyVal::Unknown, code, env);
+                }
+            }
+            "named_expression" => {
+                if let Some(lhs) = cur.child_by_field_name("name") {
+                    bind_py_target(lhs, &PyVal::Unknown, code, env);
+                }
+            }
+            "for_statement" => {
+                if let Some(lhs) = cur.child_by_field_name("left") {
+                    bind_py_target(lhs, &PyVal::Unknown, code, env);
+                }
+            }
+            "as_pattern" => {
+                if let Some(alias) = cur.child_by_field_name("alias") {
+                    bind_py_target(alias, &PyVal::Unknown, code, env);
+                }
+            }
+            _ => {}
+        }
+        let mut cursor = cur.walk();
+        for child in cur.named_children(&mut cursor) {
+            stack.push(child);
+        }
     }
-    let target = pos_args
-        .first()
-        .and_then(|n| python_string_literal(*n, code))
-        .filter(|p| !is_dev_null_or_fd(p))
-        .map(|p| dir.join(p));
-    Some((target, mode.contains('a')))
+}
+
+fn join_py_envs(target: &mut HashMap<String, PyVal>, branches: &[HashMap<String, PyVal>]) {
+    let mut keys: HashSet<String> = target.keys().cloned().collect();
+    for branch in branches {
+        keys.extend(branch.keys().cloned());
+    }
+    for key in keys {
+        let mut iter = branches
+            .iter()
+            .map(|b| b.get(&key).cloned().unwrap_or(PyVal::Unknown));
+        if let Some(first) = iter.next() {
+            let merged = iter.fold(first, |acc, item| acc.join(&item));
+            target.insert(key, merged);
+        }
+    }
+}
+
+#[derive(Default)]
+struct PyKwArgs {
+    mode: Option<PyVal>,
+    file: Option<PyVal>,
+    data: Option<PyVal>,
+    target: Option<PyVal>,
+    path: Option<PyVal>,
+    name: Option<PyVal>,
+    src: Option<PyVal>,
+    dst: Option<PyVal>,
+}
+
+fn eval_py_call(
+    callee: PyVal,
+    pos_args: &[PyVal],
+    kw_args: &PyKwArgs,
+    has_splat: bool,
+    dir: &Path,
+    out: &mut ShellAnalysis,
+) -> Result<PyVal> {
+    let mode_arg = |pos_index: usize| -> Option<String> {
+        let val = pos_args.get(pos_index).or(kw_args.mode.as_ref());
+        match val {
+            Some(PyVal::Str(s)) => Some(s.clone()),
+            _ => None,
+        }
+    };
+    let mode_is_write = |mode: &str| mode.chars().any(|c| matches!(c, 'w' | 'a' | 'x' | '+'));
+    match callee {
+        PyVal::Callable(PyCallable::PathCtor) => {
+            if has_splat {
+                return Ok(PyVal::Path(None));
+            }
+            if pos_args.is_empty() {
+                return Ok(PyVal::Path(Some(dir.to_path_buf())));
+            }
+            let mut acc = dir.to_path_buf();
+            for (idx, arg) in pos_args.iter().enumerate() {
+                match arg {
+                    PyVal::Str(seg) => {
+                        if idx == 0 {
+                            acc = dir.join(seg);
+                        } else {
+                            acc = acc.join(seg);
+                        }
+                    }
+                    PyVal::Path(Some(p)) => {
+                        if idx == 0 {
+                            acc = p.clone();
+                        } else {
+                            acc = acc.join(p);
+                        }
+                    }
+                    _ => return Ok(PyVal::Path(None)),
+                }
+            }
+            Ok(PyVal::Path(Some(acc)))
+        }
+        PyVal::Callable(PyCallable::Open) => {
+            let mode = mode_arg(1);
+            let unknown_mode = has_splat
+                || pos_args.get(1).is_some_and(|v| !matches!(v, PyVal::Str(_)))
+                || kw_args
+                    .mode
+                    .as_ref()
+                    .is_some_and(|v| !matches!(v, PyVal::Str(_)));
+            if unknown_mode {
+                out.problems.push(ShellProblem::DynamicWriteTarget {
+                    detail: "dynamic mode in Python `open()`".to_string(),
+                });
+                return Ok(PyVal::Handle {
+                    target: None,
+                    append: false,
+                });
+            }
+            let Some(mode_str) = mode else {
+                return Ok(PyVal::Unknown);
+            };
+            if !mode_is_write(&mode_str) {
+                return Ok(PyVal::Unknown);
+            }
+            let file_val = pos_args.first().or(kw_args.file.as_ref());
+            if file_val.is_some_and(py_is_dev_null) {
+                return Ok(PyVal::Unknown);
+            }
+            let Some(target) = file_val.and_then(|v| py_as_path(v, dir)) else {
+                out.problems.push(ShellProblem::DynamicWriteTarget {
+                    detail: "dynamic path in Python `open()`".to_string(),
+                });
+                return Ok(PyVal::Handle {
+                    target: None,
+                    append: mode_str.contains('a'),
+                });
+            };
+            out.targets.push(target.clone());
+            Ok(PyVal::Handle {
+                target: Some(target),
+                append: mode_str.contains('a'),
+            })
+        }
+        PyVal::Callable(PyCallable::BoundPathMethod { receiver, method }) => match method {
+            PathMethod::Joinpath => {
+                if has_splat {
+                    return Ok(PyVal::Path(None));
+                }
+                let Some(mut acc) = receiver else {
+                    return Ok(PyVal::Path(None));
+                };
+                for arg in pos_args {
+                    match arg {
+                        PyVal::Str(seg) => acc = acc.join(seg),
+                        PyVal::Path(Some(p)) => acc = acc.join(p),
+                        _ => return Ok(PyVal::Path(None)),
+                    }
+                }
+                Ok(PyVal::Path(Some(acc)))
+            }
+            PathMethod::WithName => {
+                let (Some(p), Some(PyVal::Str(name))) = (receiver, pos_args.first()) else {
+                    return Ok(PyVal::Path(None));
+                };
+                Ok(PyVal::Path(Some(p.with_file_name(name))))
+            }
+            PathMethod::WithSuffix => {
+                let (Some(p), Some(PyVal::Str(ext))) = (receiver, pos_args.first()) else {
+                    return Ok(PyVal::Path(None));
+                };
+                let trimmed = ext.strip_prefix('.').unwrap_or(ext);
+                Ok(PyVal::Path(Some(p.with_extension(trimmed))))
+            }
+            PathMethod::Open => {
+                let mode = mode_arg(0);
+                let unknown_mode = has_splat
+                    || pos_args
+                        .first()
+                        .is_some_and(|v| !matches!(v, PyVal::Str(_)))
+                    || kw_args
+                        .mode
+                        .as_ref()
+                        .is_some_and(|v| !matches!(v, PyVal::Str(_)));
+                if unknown_mode {
+                    out.problems.push(ShellProblem::DynamicWriteTarget {
+                        detail: "dynamic mode in Python `Path.open()`".to_string(),
+                    });
+                    return Ok(PyVal::Handle {
+                        target: receiver,
+                        append: false,
+                    });
+                }
+                let Some(mode_str) = mode else {
+                    return Ok(PyVal::Unknown);
+                };
+                if !mode_is_write(&mode_str) {
+                    return Ok(PyVal::Unknown);
+                }
+                let Some(target) = receiver else {
+                    out.problems.push(ShellProblem::DynamicWriteTarget {
+                        detail: "dynamic path in Python `Path().open()`".to_string(),
+                    });
+                    return Ok(PyVal::Handle {
+                        target: None,
+                        append: mode_str.contains('a'),
+                    });
+                };
+                out.targets.push(target.clone());
+                Ok(PyVal::Handle {
+                    target: Some(target),
+                    append: mode_str.contains('a'),
+                })
+            }
+            PathMethod::Unlink | PathMethod::Rmdir => {
+                let Some(target) = receiver else {
+                    out.problems.push(ShellProblem::DynamicWriteTarget {
+                        detail: "dynamic path in Python `Path().unlink()`".to_string(),
+                    });
+                    return Ok(PyVal::Unknown);
+                };
+                out.targets.push(target.clone());
+                out.stage_remove(target, RemovalScope::File)?;
+                Ok(PyVal::Unknown)
+            }
+            PathMethod::Touch => {
+                let Some(target) = receiver else {
+                    out.problems.push(ShellProblem::DynamicWriteTarget {
+                        detail: "dynamic path in Python `Path().touch()`".to_string(),
+                    });
+                    return Ok(PyVal::Unknown);
+                };
+                out.targets.push(target);
+                Ok(PyVal::Unknown)
+            }
+            PathMethod::Mkdir => {
+                let Some(target) = receiver else {
+                    out.problems.push(ShellProblem::DynamicWriteTarget {
+                        detail: "dynamic path in Python `Path().mkdir()`".to_string(),
+                    });
+                    return Ok(PyVal::Unknown);
+                };
+                let id = crate::repo::entry_identity(&target)?;
+                out.directories.insert(id.key, id.resolved);
+                Ok(PyVal::Unknown)
+            }
+            PathMethod::Link => {
+                out.problems.push(ShellProblem::DynamicWriteTarget {
+                    detail: "unsupported Python link mutation".to_string(),
+                });
+                Ok(PyVal::Unknown)
+            }
+            PathMethod::WriteText | PathMethod::WriteBytes => {
+                let Some(target) = receiver else {
+                    out.problems.push(ShellProblem::DynamicWriteTarget {
+                        detail: "dynamic path in Python `Path().write_text()`".to_string(),
+                    });
+                    return Ok(PyVal::Unknown);
+                };
+                out.targets.push(target.clone());
+                let body = pos_args.first().or(kw_args.data.as_ref());
+                match body {
+                    Some(PyVal::Str(text) | PyVal::Bytes(text)) => {
+                        out.stage_write(target, text.clone(), false)?;
+                    }
+                    _ if is_checked_source_or_config(&target) => {
+                        out.problems.push(ShellProblem::DynamicWriteTarget {
+                            detail: format!(
+                                "dynamic content in Python `Path({}).write(...)`",
+                                target.display()
+                            ),
+                        });
+                    }
+                    _ => {}
+                }
+                Ok(PyVal::Unknown)
+            }
+            PathMethod::Rename | PathMethod::Replace => {
+                let dst_val = pos_args.first().or(kw_args.target.as_ref());
+                let (Some(src), Some(dst)) = (receiver, dst_val.and_then(|v| py_as_path(v, dir)))
+                else {
+                    out.problems.push(ShellProblem::DynamicWriteTarget {
+                        detail: "unresolved Python rename/replace operand".to_string(),
+                    });
+                    return Ok(PyVal::Path(None));
+                };
+                out.targets.extend([src.clone(), dst.clone()]);
+                stage_move(src, dst.clone(), OverwriteMode::Force, out)?;
+                Ok(PyVal::Path(Some(dst)))
+            }
+        },
+        PyVal::Callable(PyCallable::BoundHandleWrite {
+            target,
+            append,
+            lines,
+        }) => {
+            let Some(target) = target else {
+                out.problems.push(ShellProblem::DynamicWriteTarget {
+                    detail: "unresolved Python file handle write".to_string(),
+                });
+                return Ok(PyVal::Unknown);
+            };
+            out.targets.push(target.clone());
+            if !lines && let Some(PyVal::Str(body) | PyVal::Bytes(body)) = pos_args.first() {
+                out.stage_write(target, body.clone(), append)?;
+            } else if is_checked_source_or_config(&target) {
+                out.problems.push(ShellProblem::DynamicWriteTarget {
+                    detail: format!("dynamic content written to {}", target.display()),
+                });
+            }
+            Ok(PyVal::Unknown)
+        }
+        PyVal::Callable(PyCallable::OsRemove | PyCallable::OsRmdir) => {
+            let path_val = pos_args.first().or(kw_args.path.as_ref());
+            if path_val.is_some_and(py_is_dev_null) {
+                return Ok(PyVal::Unknown);
+            }
+            let Some(target) = path_val.and_then(|v| py_as_path(v, dir)) else {
+                out.problems.push(ShellProblem::DynamicWriteTarget {
+                    detail: "dynamic path in Python `os.remove()`".to_string(),
+                });
+                return Ok(PyVal::Unknown);
+            };
+            out.targets.push(target.clone());
+            out.stage_remove(target, RemovalScope::File)?;
+            Ok(PyVal::Unknown)
+        }
+        PyVal::Callable(PyCallable::OsMkdir) => {
+            let path_val = pos_args.first().or(kw_args.name.as_ref());
+            if let Some(target) = path_val.and_then(|v| py_as_path(v, dir)) {
+                let id = crate::repo::entry_identity(&target)?;
+                out.directories.insert(id.key, id.resolved);
+            }
+            Ok(PyVal::Unknown)
+        }
+        PyVal::Callable(PyCallable::OsRename | PyCallable::OsReplace) => {
+            let src_val = pos_args.first().or(kw_args.src.as_ref());
+            let dst_val = pos_args.get(1).or(kw_args.dst.as_ref());
+            let (Some(src), Some(dst)) = (
+                src_val.and_then(|v| py_as_path(v, dir)),
+                dst_val.and_then(|v| py_as_path(v, dir)),
+            ) else {
+                out.problems.push(ShellProblem::DynamicWriteTarget {
+                    detail: "unresolved Python os.rename/replace operand".to_string(),
+                });
+                return Ok(PyVal::Unknown);
+            };
+            out.targets.extend([src.clone(), dst.clone()]);
+            stage_move(src, dst, OverwriteMode::Force, out)?;
+            Ok(PyVal::Unknown)
+        }
+        PyVal::Callable(PyCallable::ShutilMove) => {
+            let src_val = pos_args.first().or(kw_args.src.as_ref());
+            let dst_val = pos_args.get(1).or(kw_args.dst.as_ref());
+            let (Some(src), Some(dst)) = (
+                src_val.and_then(|v| py_as_path(v, dir)),
+                dst_val.and_then(|v| py_as_path(v, dir)),
+            ) else {
+                out.problems.push(ShellProblem::DynamicWriteTarget {
+                    detail: "unresolved Python shutil.move operand".to_string(),
+                });
+                return Ok(PyVal::Unknown);
+            };
+            let (Some(src_str), Some(dst_str)) = (src.to_str(), dst.to_str()) else {
+                out.problems.push(ShellProblem::DynamicWriteTarget {
+                    detail: "non-UTF-8 Python shutil.move operand".to_string(),
+                });
+                return Ok(PyVal::Unknown);
+            };
+            push_mv_or_cp_targets(
+                dir,
+                &[src_str.to_owned(), dst_str.to_owned()],
+                MoveCopyOpts {
+                    target_dir: None,
+                    include_sources: true,
+                    stage_contents: true,
+                    mode: OverwriteMode::Force,
+                    no_target_dir: false,
+                    allow_dir_copy: true,
+                },
+                out,
+            )?;
+            Ok(PyVal::Unknown)
+        }
+        PyVal::Callable(PyCallable::ShutilRmtree) => {
+            let path_val = pos_args.first().or(kw_args.path.as_ref());
+            let Some(target) = path_val.and_then(|v| py_as_path(v, dir)) else {
+                out.problems.push(ShellProblem::DynamicWriteTarget {
+                    detail: "dynamic path in Python `shutil.rmtree()`".to_string(),
+                });
+                return Ok(PyVal::Unknown);
+            };
+            out.targets.push(target.clone());
+            out.stage_remove(target, RemovalScope::Recursive)?;
+            Ok(PyVal::Unknown)
+        }
+        PyVal::Callable(PyCallable::ShutilCopy) => {
+            let src_val = pos_args.first().or(kw_args.src.as_ref());
+            let dst_val = pos_args.get(1).or(kw_args.dst.as_ref());
+            if dst_val.is_some_and(py_is_dev_null) {
+                return Ok(PyVal::Unknown);
+            }
+            let Some(dst) = dst_val.and_then(|v| py_as_path(v, dir)) else {
+                out.problems.push(ShellProblem::DynamicWriteTarget {
+                    detail: "dynamic destination in Python `shutil.copy()`".to_string(),
+                });
+                return Ok(PyVal::Unknown);
+            };
+            out.targets.push(dst.clone());
+            if let Some(src) = src_val.and_then(|v| py_as_path(v, dir)) {
+                stage_copy_source(&src, dst, OverwriteMode::Force, out)?;
+            } else if is_checked_source_or_config(&dst) {
+                out.problems.push(ShellProblem::DynamicWriteTarget {
+                    detail: "dynamic source in Python `shutil.copy()`".to_string(),
+                });
+            }
+            Ok(PyVal::Unknown)
+        }
+        PyVal::Callable(PyCallable::BoundStrMethod) => Ok(PyVal::Unknown),
+        _ => Ok(PyVal::Unknown),
+    }
+}
+
+fn eval_py_expr(
+    node: tree_sitter::Node<'_>,
+    code: &str,
+    dir: &Path,
+    env: &mut HashMap<String, PyVal>,
+    out: &mut ShellAnalysis,
+) -> Result<PyVal> {
+    match node.kind() {
+        "string" => Ok(decode_python_string_node(node, code).unwrap_or(PyVal::Unknown)),
+        "concatenated_string" => {
+            let mut cursor = node.walk();
+            let mut combined = String::new();
+            let mut is_bytes = None;
+            for child in node.named_children(&mut cursor) {
+                match decode_python_string_node(child, code) {
+                    Some(PyVal::Str(s)) if is_bytes != Some(true) => {
+                        is_bytes = Some(false);
+                        combined.push_str(&s);
+                    }
+                    Some(PyVal::Bytes(b)) if is_bytes != Some(false) => {
+                        is_bytes = Some(true);
+                        combined.push_str(&b);
+                    }
+                    _ => return Ok(PyVal::Unknown),
+                }
+            }
+            Ok(match is_bytes {
+                Some(false) => PyVal::Str(combined),
+                Some(true) => PyVal::Bytes(combined),
+                None => PyVal::Unknown,
+            })
+        }
+        "identifier" => {
+            let Ok(name) = node.utf8_text(code.as_bytes()) else {
+                return Ok(PyVal::Unknown);
+            };
+            Ok(env.get(name).cloned().unwrap_or(PyVal::Unknown))
+        }
+        "parenthesized_expression" => match node.named_child(0) {
+            Some(inner) => eval_py_expr(inner, code, dir, env, out),
+            None => Ok(PyVal::Unknown),
+        },
+        "tuple" | "list" | "expression_list" => {
+            let mut cursor = node.walk();
+            let mut items = Vec::new();
+            for child in node.named_children(&mut cursor) {
+                items.push(eval_py_expr(child, code, dir, env, out)?);
+            }
+            Ok(PyVal::Tuple(items))
+        }
+        "named_expression" => {
+            let val = match node.child_by_field_name("value") {
+                Some(rhs) => eval_py_expr(rhs, code, dir, env, out)?,
+                None => PyVal::Unknown,
+            };
+            if let Some(lhs) = node.child_by_field_name("name") {
+                bind_py_target(lhs, &val, code, env);
+            }
+            Ok(val)
+        }
+        "assignment" => {
+            let val = match node.child_by_field_name("right") {
+                Some(rhs) => eval_py_expr(rhs, code, dir, env, out)?,
+                None => PyVal::Unknown,
+            };
+            if let Some(lhs) = node.child_by_field_name("left") {
+                bind_py_target(lhs, &val, code, env);
+            }
+            Ok(val)
+        }
+        "binary_operator" => {
+            let left = match node.child_by_field_name("left") {
+                Some(l) => eval_py_expr(l, code, dir, env, out)?,
+                None => PyVal::Unknown,
+            };
+            let right = match node.child_by_field_name("right") {
+                Some(r) => eval_py_expr(r, code, dir, env, out)?,
+                None => PyVal::Unknown,
+            };
+            let op = node
+                .child_by_field_name("operator")
+                .and_then(|o| o.utf8_text(code.as_bytes()).ok());
+            match (op, left, right) {
+                (Some("+"), PyVal::Str(a), PyVal::Str(b)) => Ok(PyVal::Str(format!("{a}{b}"))),
+                (Some("/"), PyVal::Path(Some(base)), PyVal::Str(seg)) => {
+                    Ok(PyVal::Path(Some(base.join(seg))))
+                }
+                (Some("/"), PyVal::Path(Some(base)), PyVal::Path(Some(seg))) => {
+                    Ok(PyVal::Path(Some(base.join(seg))))
+                }
+                (Some("/"), PyVal::Str(base), PyVal::Path(Some(seg))) => {
+                    Ok(PyVal::Path(Some(dir.join(base).join(seg))))
+                }
+                (Some("/"), PyVal::Path(_), _) | (Some("/"), _, PyVal::Path(_)) => {
+                    Ok(PyVal::Path(None))
+                }
+                _ => Ok(PyVal::Unknown),
+            }
+        }
+        "attribute" => {
+            let recv = match node.child_by_field_name("object") {
+                Some(obj) => eval_py_expr(obj, code, dir, env, out)?,
+                None => PyVal::Unknown,
+            };
+            let Some(attr) = node
+                .child_by_field_name("attribute")
+                .and_then(|a| a.utf8_text(code.as_bytes()).ok())
+            else {
+                return Ok(PyVal::Unknown);
+            };
+            match recv {
+                PyVal::Module(m) => Ok(py_module_attr(m, attr)),
+                PyVal::Path(opt) => {
+                    if attr == "parent" {
+                        Ok(PyVal::Path(
+                            opt.and_then(|p| p.parent().map(Path::to_path_buf)),
+                        ))
+                    } else if let Some(method) = py_path_method(attr) {
+                        Ok(PyVal::Callable(PyCallable::BoundPathMethod {
+                            receiver: opt,
+                            method,
+                        }))
+                    } else {
+                        Ok(PyVal::Unknown)
+                    }
+                }
+                PyVal::Handle { target, append } => match attr {
+                    "write" | "writelines" => Ok(PyVal::Callable(PyCallable::BoundHandleWrite {
+                        target,
+                        append,
+                        lines: attr == "writelines",
+                    })),
+                    _ => Ok(PyVal::Unknown),
+                },
+                PyVal::Str(_) | PyVal::Bytes(_) => Ok(PyVal::Callable(PyCallable::BoundStrMethod)),
+                PyVal::Unknown => {
+                    if let Some(method) = py_path_method(attr)
+                        && !matches!(
+                            method,
+                            PathMethod::Open
+                                | PathMethod::Joinpath
+                                | PathMethod::WithName
+                                | PathMethod::WithSuffix
+                        )
+                    {
+                        Ok(PyVal::Callable(PyCallable::BoundPathMethod {
+                            receiver: None,
+                            method,
+                        }))
+                    } else if matches!(attr, "write" | "writelines") {
+                        Ok(PyVal::Callable(PyCallable::BoundHandleWrite {
+                            target: None,
+                            append: false,
+                            lines: attr == "writelines",
+                        }))
+                    } else {
+                        Ok(PyVal::Unknown)
+                    }
+                }
+                _ => Ok(PyVal::Unknown),
+            }
+        }
+        "call" => {
+            let callee = match node.child_by_field_name("function") {
+                Some(func) => eval_py_expr(func, code, dir, env, out)?,
+                None => PyVal::Unknown,
+            };
+            let mut pos_args = Vec::new();
+            let mut kw_args = PyKwArgs::default();
+            let mut has_splat = false;
+            if let Some(args_node) = node.child_by_field_name("arguments") {
+                let mut cursor = args_node.walk();
+                for child in args_node.named_children(&mut cursor) {
+                    match child.kind() {
+                        "keyword_argument" => {
+                            let key = child
+                                .child_by_field_name("name")
+                                .and_then(|k| k.utf8_text(code.as_bytes()).ok());
+                            let val = match child.child_by_field_name("value") {
+                                Some(v) => eval_py_expr(v, code, dir, env, out)?,
+                                None => PyVal::Unknown,
+                            };
+                            match key {
+                                Some("mode") => kw_args.mode = Some(val),
+                                Some("file") => kw_args.file = Some(val),
+                                Some("data") => kw_args.data = Some(val),
+                                Some("target") => kw_args.target = Some(val),
+                                Some("path") => kw_args.path = Some(val),
+                                Some("name") => kw_args.name = Some(val),
+                                Some("src") => kw_args.src = Some(val),
+                                Some("dst") => kw_args.dst = Some(val),
+                                _ => {}
+                            }
+                        }
+                        "list_splat" | "dictionary_splat" => {
+                            has_splat = true;
+                            let mut sc = child.walk();
+                            for sub in child.named_children(&mut sc) {
+                                eval_py_expr(sub, code, dir, env, out)?;
+                            }
+                        }
+                        _ => {
+                            pos_args.push(eval_py_expr(child, code, dir, env, out)?);
+                        }
+                    }
+                }
+            }
+            eval_py_call(callee, &pos_args, &kw_args, has_splat, dir, out)
+        }
+        "lambda" => {
+            let before = (out.targets.len(), out.removed_paths.len(), out.staged.len());
+            let mut lambda_env = env.clone();
+            if let Some(params) = node.child_by_field_name("parameters") {
+                bind_py_target(params, &PyVal::Unknown, code, &mut lambda_env);
+            }
+            if let Some(body) = node.child_by_field_name("body") {
+                eval_py_expr(body, code, dir, &mut lambda_env, out)?;
+            }
+            if (out.targets.len(), out.removed_paths.len(), out.staged.len()) != before {
+                out.problems.push(ShellProblem::UnresolvedEffects {
+                    detail: "conditional or deferred Python filesystem mutation".into(),
+                });
+            }
+            Ok(PyVal::Unknown)
+        }
+        _ => {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                eval_py_expr(child, code, dir, env, out)?;
+            }
+            Ok(PyVal::Unknown)
+        }
+    }
+}
+
+fn exec_py_stmt(
+    node: tree_sitter::Node<'_>,
+    code: &str,
+    dir: &Path,
+    env: &mut HashMap<String, PyVal>,
+    out: &mut ShellAnalysis,
+) -> Result<()> {
+    match node.kind() {
+        "module" | "block" => {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                exec_py_stmt(child, code, dir, env, out)?;
+            }
+        }
+        "import_statement" => {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                match child.kind() {
+                    "dotted_name" => {
+                        if let Ok(name) = child.utf8_text(code.as_bytes())
+                            && let Some(m) = py_module_from_name(name)
+                        {
+                            env.insert(name.to_owned(), PyVal::Module(m));
+                        }
+                    }
+                    "aliased_import" => {
+                        if let (Some(name_n), Some(alias_n)) = (
+                            child.child_by_field_name("name"),
+                            child.child_by_field_name("alias"),
+                        ) && let (Ok(name), Ok(alias)) = (
+                            name_n.utf8_text(code.as_bytes()),
+                            alias_n.utf8_text(code.as_bytes()),
+                        ) && let Some(m) = py_module_from_name(name)
+                        {
+                            env.insert(alias.to_owned(), PyVal::Module(m));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        "import_from_statement" => {
+            let module = node
+                .child_by_field_name("module_name")
+                .and_then(|m| m.utf8_text(code.as_bytes()).ok())
+                .and_then(py_module_from_name);
+            let Some(m) = module else {
+                return Ok(());
+            };
+            let module_span = node
+                .child_by_field_name("module_name")
+                .map(|n| n.byte_range());
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                if Some(child.byte_range()) == module_span {
+                    continue;
+                }
+                match child.kind() {
+                    "dotted_name" | "identifier" => {
+                        if let Ok(name) = child.utf8_text(code.as_bytes()) {
+                            let val = py_module_attr(m, name);
+                            if val != PyVal::Unknown {
+                                env.insert(name.to_owned(), val);
+                            }
+                        }
+                    }
+                    "aliased_import" => {
+                        if let (Some(name_n), Some(alias_n)) = (
+                            child.child_by_field_name("name"),
+                            child.child_by_field_name("alias"),
+                        ) && let (Ok(name), Ok(alias)) = (
+                            name_n.utf8_text(code.as_bytes()),
+                            alias_n.utf8_text(code.as_bytes()),
+                        ) {
+                            let val = py_module_attr(m, name);
+                            if val != PyVal::Unknown {
+                                env.insert(alias.to_owned(), val);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        "expression_statement" => {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                eval_py_expr(child, code, dir, env, out)?;
+            }
+        }
+        "assignment" => {
+            eval_py_expr(node, code, dir, env, out)?;
+        }
+        "augmented_assignment" => {
+            let left = match node.child_by_field_name("left") {
+                Some(l) => eval_py_expr(l, code, dir, env, out)?,
+                None => PyVal::Unknown,
+            };
+            let right = match node.child_by_field_name("right") {
+                Some(r) => eval_py_expr(r, code, dir, env, out)?,
+                None => PyVal::Unknown,
+            };
+            let op = node
+                .child_by_field_name("operator")
+                .and_then(|o| o.utf8_text(code.as_bytes()).ok());
+            let next = match (op, left, right) {
+                (Some("+="), PyVal::Str(a), PyVal::Str(b)) => PyVal::Str(format!("{a}{b}")),
+                (Some("/="), PyVal::Path(Some(base)), PyVal::Str(seg)) => {
+                    PyVal::Path(Some(base.join(seg)))
+                }
+                (Some("/="), PyVal::Path(_), _) => PyVal::Path(None),
+                _ => PyVal::Unknown,
+            };
+            if let Some(lhs) = node.child_by_field_name("left") {
+                bind_py_target(lhs, &next, code, env);
+            }
+        }
+        "with_statement" => {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                match child.kind() {
+                    "with_clause" => {
+                        let mut wc = child.walk();
+                        for item in child.named_children(&mut wc) {
+                            let mut ic = item.walk();
+                            for part in item.named_children(&mut ic) {
+                                if part.kind() == "as_pattern" {
+                                    let mut ac = part.walk();
+                                    let children: Vec<_> = part.named_children(&mut ac).collect();
+                                    if let [expr_n, alias_n] = children.as_slice() {
+                                        let val = eval_py_expr(*expr_n, code, dir, env, out)?;
+                                        bind_py_target(*alias_n, &val, code, env);
+                                    }
+                                } else {
+                                    eval_py_expr(part, code, dir, env, out)?;
+                                }
+                            }
+                        }
+                    }
+                    "block" => exec_py_stmt(child, code, dir, env, out)?,
+                    _ => {}
+                }
+            }
+        }
+        "if_statement" => {
+            if let Some(cond) = node.child_by_field_name("condition") {
+                eval_py_expr(cond, code, dir, env, out)?;
+            }
+            let before = (out.targets.len(), out.removed_paths.len(), out.staged.len());
+            let mut branches = Vec::new();
+            let mut has_else = false;
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                match child.kind() {
+                    "block" => {
+                        let mut branch_env = env.clone();
+                        exec_py_stmt(child, code, dir, &mut branch_env, out)?;
+                        branches.push(branch_env);
+                    }
+                    "elif_clause" => {
+                        let mut branch_env = env.clone();
+                        if let Some(cond) = child.child_by_field_name("condition") {
+                            eval_py_expr(cond, code, dir, &mut branch_env, out)?;
+                        }
+                        if let Some(conseq) = child.child_by_field_name("consequence") {
+                            exec_py_stmt(conseq, code, dir, &mut branch_env, out)?;
+                        }
+                        branches.push(branch_env);
+                    }
+                    "else_clause" => {
+                        has_else = true;
+                        let mut branch_env = env.clone();
+                        if let Some(body) = child.child_by_field_name("body") {
+                            exec_py_stmt(body, code, dir, &mut branch_env, out)?;
+                        }
+                        branches.push(branch_env);
+                    }
+                    _ => {}
+                }
+            }
+            if !has_else {
+                branches.push(env.clone());
+            }
+            join_py_envs(env, &branches);
+            if (out.targets.len(), out.removed_paths.len(), out.staged.len()) != before {
+                out.problems.push(ShellProblem::UnresolvedEffects {
+                    detail: "conditional Python filesystem mutation".into(),
+                });
+            }
+        }
+        "for_statement" | "while_statement" | "try_statement" | "match_statement" => {
+            let before = (out.targets.len(), out.removed_paths.len(), out.staged.len());
+            let mut body_env = env.clone();
+            invalidate_py_assigned_names(node, code, &mut body_env);
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                if matches!(
+                    child.kind(),
+                    "block" | "except_clause" | "else_clause" | "finally_clause" | "case_clause"
+                ) {
+                    exec_py_stmt(child, code, dir, &mut body_env, out)?;
+                } else {
+                    eval_py_expr(child, code, dir, &mut body_env, out)?;
+                }
+            }
+            invalidate_py_assigned_names(node, code, env);
+            if (out.targets.len(), out.removed_paths.len(), out.staged.len()) != before {
+                out.problems.push(ShellProblem::UnresolvedEffects {
+                    detail: format!("conditional or looped Python mutation in {}", node.kind()),
+                });
+            }
+        }
+        "function_definition" | "class_definition" => {
+            let before = (out.targets.len(), out.removed_paths.len(), out.staged.len());
+            if let Some(name_n) = node.child_by_field_name("name") {
+                bind_py_target(name_n, &PyVal::Unknown, code, env);
+            }
+            let mut inner_env = env.clone();
+            if let Some(params) = node.child_by_field_name("parameters") {
+                bind_py_target(params, &PyVal::Unknown, code, &mut inner_env);
+            }
+            if let Some(body) = node.child_by_field_name("body") {
+                invalidate_py_assigned_names(body, code, &mut inner_env);
+                exec_py_stmt(body, code, dir, &mut inner_env, out)?;
+            }
+            if (out.targets.len(), out.removed_paths.len(), out.staged.len()) != before {
+                out.problems.push(ShellProblem::UnresolvedEffects {
+                    detail: "deferred Python filesystem mutation".into(),
+                });
+            }
+        }
+        "except_clause" | "else_clause" | "finally_clause" | "case_clause" => {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                if child.kind() == "block" {
+                    exec_py_stmt(child, code, dir, env, out)?;
+                }
+            }
+        }
+        _ => {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                eval_py_expr(child, code, dir, env, out)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn python_eval_write_analysis(code: &str, dir: &Path, out: &mut ShellAnalysis) -> Result<()> {
@@ -930,283 +2080,71 @@ fn python_eval_write_analysis(code: &str, dir: &Path, out: &mut ShellAnalysis) -
         });
         return Ok(());
     }
-    let mut handle_vars: HashMap<String, (PathBuf, bool)> = HashMap::new();
-    let mut path_vars = HashMap::new();
-    let is_path = |obj: tree_sitter::Node<'_>| {
-        obj.kind() == "call"
-            && obj
-                .child_by_field_name("function")
-                .and_then(|f| f.utf8_text(code.as_bytes()).ok())
-                .is_some_and(|f| f == "Path" || f.ends_with(".Path"))
-    };
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
-        if node.kind() == "as_pattern" {
-            let mut cursor = node.walk();
-            let children: Vec<tree_sitter::Node<'_>> = node.named_children(&mut cursor).collect();
-            if let [call_n, alias_n] = children.as_slice()
-                && let Some((target_opt, append)) = python_open_write_target(*call_n, code, dir)
-            {
-                let alias_name = alias_n
-                    .named_child(0)
-                    .unwrap_or(*alias_n)
-                    .utf8_text(code.as_bytes())
-                    .ok()
-                    .map(str::trim);
-                if let (Some(target), Some(var_name)) = (target_opt, alias_name)
-                    && !var_name.is_empty()
-                {
-                    handle_vars.insert(var_name.to_string(), (target, append));
-                }
-            }
-        } else if node.kind() == "assignment"
-            && let (Some(lhs), Some(rhs)) = (
-                node.child_by_field_name("left"),
-                node.child_by_field_name("right"),
-            )
-            && lhs.kind() == "identifier"
-            && let Ok(var_name) = lhs.utf8_text(code.as_bytes())
-        {
-            path_vars.remove(var_name);
-            handle_vars.remove(var_name);
-            if is_path(rhs) {
-                path_vars.insert(var_name, rhs);
-            } else if let Some((Some(target), append)) = python_open_write_target(rhs, code, dir) {
-                handle_vars.insert(var_name.to_string(), (target, append));
-            }
-        }
-        if node.kind() == "call"
-            && let Some(func) = node.child_by_field_name("function")
-            && let Some(args_node) = node.child_by_field_name("arguments")
-        {
-            let mut pos_args = Vec::new();
-            let mut kw_mode: Option<String> = None;
-            let mut cursor = args_node.walk();
-            for child in args_node.named_children(&mut cursor) {
-                if child.kind() == "keyword_argument" {
-                    if let (Some(k), Some(v)) = (
-                        child.child_by_field_name("name"),
-                        child.child_by_field_name("value"),
-                    ) && k.utf8_text(code.as_bytes()).ok() == Some("mode")
-                    {
-                        kw_mode = python_string_literal(v, code);
-                    }
-                } else {
-                    pos_args.push(child);
-                }
-            }
-            let func_text = func.utf8_text(code.as_bytes()).unwrap_or_default();
-            if func_text == "open" {
-                let mode = pos_args
-                    .get(1)
-                    .and_then(|n| python_string_literal(*n, code))
-                    .or(kw_mode);
-                if let Some(mode_str) = mode
-                    && mode_str.chars().any(|c| matches!(c, 'w' | 'a' | 'x' | '+'))
-                {
-                    let Some(p) = pos_args
-                        .first()
-                        .and_then(|n| python_string_literal(*n, code))
-                    else {
-                        out.problems.push(ShellProblem::DynamicWriteTarget {
-                            detail: "dynamic path in Python `open()`".to_string(),
-                        });
-                        continue;
-                    };
-                    if !is_dev_null_or_fd(&p) {
-                        let target = dir.join(&p);
-                        out.targets.push(target.clone());
-                        if let Some(parent) = node.parent()
-                            && parent.kind() == "attribute"
-                            && parent
-                                .child_by_field_name("attribute")
-                                .and_then(|a| a.utf8_text(code.as_bytes()).ok())
-                                == Some("write")
-                            && let Some(outer_call) = parent.parent()
-                            && outer_call.kind() == "call"
-                            && let Some(write_args) = outer_call.child_by_field_name("arguments")
-                            && let Some(first_w) = write_args.named_child(0)
-                        {
-                            if let Some(body) = python_string_literal(first_w, code) {
-                                out.stage_write(target, body, mode_str.contains('a'))?;
-                            } else if is_checked_source_or_config(&target) {
-                                out.problems.push(ShellProblem::DynamicWriteTarget {
-                                    detail: format!(
-                                        "dynamic content in Python `open({p:?}).write(...)`"
-                                    ),
-                                });
-                            }
-                        }
-                    }
-                }
-            } else if func.kind() == "attribute"
-                && let Some(attr) = func.child_by_field_name("attribute")
-                && let Ok(attr_name) = attr.utf8_text(code.as_bytes())
-            {
-                let receiver = func.child_by_field_name("object").and_then(|obj| {
-                    if is_path(obj) {
-                        Some(obj)
-                    } else {
-                        path_vars.get(obj.utf8_text(code.as_bytes()).ok()?).copied()
-                    }
-                });
-                let path_operand = receiver
-                    .and_then(|obj| obj.child_by_field_name("arguments"))
-                    .filter(|args| args.named_child_count() == 1)
-                    .and_then(|args| args.named_child(0));
-                match attr_name {
-                    "write" | "writelines" => {
-                        if let Some(obj) = func.child_by_field_name("object")
-                            && obj.kind() == "identifier"
-                            && let Ok(var_name) = obj.utf8_text(code.as_bytes())
-                            && let Some((target, append)) = handle_vars.get(var_name).cloned()
-                        {
-                            out.targets.push(target.clone());
-                            if attr_name == "write"
-                                && let Some(body) = pos_args
-                                    .first()
-                                    .and_then(|n| python_string_literal(*n, code))
-                            {
-                                out.stage_write(target, body, append)?;
-                            } else if is_checked_source_or_config(&target) {
-                                out.problems.push(ShellProblem::DynamicWriteTarget {
-                                    detail: format!(
-                                        "dynamic content in Python `{var_name}.{attr_name}(...)`"
-                                    ),
-                                });
-                            }
-                        }
-                    }
-                    "write_text" | "write_bytes" | "unlink" | "touch" if receiver.is_some() => {
-                        let Some(p) = path_operand.and_then(|arg| python_string_literal(arg, code))
-                        else {
-                            out.problems.push(ShellProblem::DynamicWriteTarget {
-                                detail: format!("dynamic path in Python `Path().{attr_name}()`"),
-                            });
-                            continue;
-                        };
-                        if !is_dev_null_or_fd(&p) {
-                            let target = dir.join(&p);
-                            out.targets.push(target.clone());
-                            if attr_name == "unlink" {
-                                out.stage_remove(target, RemovalScope::File)?;
-                            } else if matches!(attr_name, "write_text" | "write_bytes") {
-                                if let Some(body) = pos_args
-                                    .first()
-                                    .and_then(|n| python_string_literal(*n, code))
-                                {
-                                    out.stage_write(target, body, false)?;
-                                } else if is_checked_source_or_config(&target) {
-                                    out.problems.push(ShellProblem::DynamicWriteTarget {
-                                            detail: format!(
-                                                "dynamic content in Python `Path({p:?}).{attr_name}(...)`"
-                                            ),
-                                        });
-                                }
-                            }
-                        }
-                    }
-                    "remove" | "unlink" => {
-                        if matches!(func_text, "os.remove" | "os.unlink") {
-                            let Some(p) = pos_args
-                                .first()
-                                .and_then(|n| python_string_literal(*n, code))
-                            else {
-                                out.problems.push(ShellProblem::DynamicWriteTarget {
-                                    detail: "dynamic path in Python `os.remove()`".to_string(),
-                                });
-                                continue;
-                            };
-                            if !is_dev_null_or_fd(&p) {
-                                let target = dir.join(p);
-                                out.targets.push(target.clone());
-                                out.stage_remove(target, RemovalScope::File)?;
-                            }
-                        }
-                    }
-                    "rename" | "replace" | "move" => {
-                        if receiver.is_some()
-                            || matches!(func_text, "os.rename" | "os.replace" | "shutil.move")
-                        {
-                            let (from, to) = if receiver.is_some() {
-                                (path_operand, pos_args.first().copied())
-                            } else {
-                                (pos_args.first().copied(), pos_args.get(1).copied())
-                            };
-                            let literal = |node| {
-                                python_string_literal(node, code).filter(|p| !is_dev_null_or_fd(p))
-                            };
-                            let (Some(src), Some(dst)) =
-                                (from.and_then(literal), to.and_then(literal))
-                            else {
-                                out.problems.push(ShellProblem::DynamicWriteTarget {
-                                    detail: format!("unresolved Python {attr_name} operand"),
-                                });
-                                continue;
-                            };
-                            if func_text == "shutil.move" || attr_name == "move" {
-                                push_mv_or_cp_targets(dir, &[src, dst], None, true, true, out)?;
-                            } else {
-                                let src = dir.join(src);
-                                let dst = dir.join(dst);
-                                out.targets.extend([src.clone(), dst.clone()]);
-                                stage_move(src, dst, out)?;
-                            }
-                        }
-                    }
-                    "copy" | "copy2" | "copyfile" => {
-                        let src = pos_args
-                            .first()
-                            .and_then(|n| python_string_literal(*n, code));
-                        if let Some(p) = pos_args
-                            .get(1)
-                            .and_then(|n| python_string_literal(*n, code))
-                            && !is_dev_null_or_fd(&p)
-                        {
-                            let dst = dir.join(p);
-                            out.targets.push(dst.clone());
-                            if let Some(src_raw) = src {
-                                stage_copy_source(&dir.join(src_raw), dst, out)?;
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        let mut cursor = node.walk();
-        let children: Vec<tree_sitter::Node<'_>> = node.named_children(&mut cursor).collect();
-        for child in children.into_iter().rev() {
-            stack.push(child);
-        }
-    }
-    Ok(())
+    let mut env = HashMap::from([
+        ("open".to_owned(), PyVal::Callable(PyCallable::Open)),
+        ("Path".to_owned(), PyVal::Callable(PyCallable::PathCtor)),
+        ("PurePath".to_owned(), PyVal::Callable(PyCallable::PathCtor)),
+        (
+            "PosixPath".to_owned(),
+            PyVal::Callable(PyCallable::PathCtor),
+        ),
+        ("os".to_owned(), PyVal::Module(PyModule::Os)),
+        ("pathlib".to_owned(), PyVal::Module(PyModule::Pathlib)),
+        ("shutil".to_owned(), PyVal::Module(PyModule::Shutil)),
+        ("io".to_owned(), PyVal::Module(PyModule::Io)),
+    ]);
+    exec_py_stmt(root, code, dir, &mut env, out)
 }
 
-fn tracked_removals(dir: &Path, operands: &[String], recursive: bool) -> Result<Vec<PathBuf>> {
+enum GitRmSelection {
+    Matched(Vec<PathBuf>),
+    UnmatchedOperand,
+    ModifiedWithoutForce,
+}
+
+fn select_git_removals(
+    dir: &Path,
+    operands: &[String],
+    recursive: bool,
+    force: bool,
+    cached: bool,
+    out: &ShellAnalysis,
+) -> Result<GitRmSelection> {
     use gix::index::entry::{Flags, Mode, Stage};
     let git = gix::discover(dir)?;
     let root = dunce::canonicalize(git.workdir().context("Git removal needs a work tree")?)?;
     let index = git.index()?;
+    if operands.is_empty() {
+        return Ok(GitRmSelection::UnmatchedOperand);
+    }
     let mut files = Vec::new();
     for operand in operands {
-        let path = dir.join(operand);
-        let parent = path.parent().context("missing removal parent")?;
-        let target =
-            dunce::canonicalize(parent)?.join(path.file_name().context("invalid removal path")?);
-        let rel = target
-            .strip_prefix(&root)?
-            .to_str()
-            .context("non-UTF-8 Git path")?;
-        let entries = if let Some(range) = index.entry_range(rel.as_bytes().into()) {
+        let target_id = crate::repo::entry_identity(&dir.join(operand))?;
+        let target = target_id.resolved;
+        let rel = if target == root {
+            ""
+        } else {
+            target
+                .strip_prefix(&root)?
+                .to_str()
+                .context("non-UTF-8 Git path")?
+        };
+        let entries = if rel.is_empty() {
+            if recursive {
+                index.entries()
+            } else {
+                return Ok(GitRmSelection::UnmatchedOperand);
+            }
+        } else if let Some(range) = index.entry_range(rel.as_bytes().into()) {
             &index.entries()[range]
         } else if recursive {
             index
                 .prefixed_entries(format!("{rel}/").as_bytes().into())
-                .context("unmatched Git directory")?
+                .unwrap_or(&[])
         } else {
-            bail!("not a tracked file: {rel}");
+            &[]
         };
+        let mut operand_matches = Vec::new();
         for entry in entries {
             if entry.stage() != Stage::Unconflicted
                 || entry.mode.is_sparse()
@@ -1217,43 +2155,131 @@ fn tracked_removals(dir: &Path, operands: &[String], recursive: bool) -> Result<
             }
             let name = std::str::from_utf8(entry.path(&index))?;
             let file = root.join(name);
-            match std::fs::symlink_metadata(&file) {
+            let file_id = crate::repo::entry_identity(&file)?;
+            if out.untracked.contains(&file_id.key) {
+                continue;
+            }
+            match std::fs::symlink_metadata(&file_id.resolved) {
                 Ok(meta) if meta.is_dir() => bail!("tracked file replaced by a directory: {name}"),
                 Ok(_) => {}
                 Err(error) if error.kind() == ErrorKind::NotFound => {}
                 Err(error) => return Err(error).with_context(|| format!("inspecting {name}")),
             }
-            files.push(file);
+            if !force && !cached {
+                if let Some(staged) = out.staged_content(&file_id.resolved)? {
+                    let hash = gix::objs::compute_hash(
+                        git.object_hash(),
+                        gix::objs::Kind::Blob,
+                        staged.as_bytes(),
+                    )?;
+                    if hash != entry.id {
+                        return Ok(GitRmSelection::ModifiedWithoutForce);
+                    }
+                } else if !out.was_removed(&file_id.resolved)? {
+                    match std::fs::read(&file_id.resolved) {
+                        Ok(bytes) => {
+                            let hash = gix::objs::compute_hash(
+                                git.object_hash(),
+                                gix::objs::Kind::Blob,
+                                &bytes,
+                            )?;
+                            if hash != entry.id {
+                                return Ok(GitRmSelection::ModifiedWithoutForce);
+                            }
+                        }
+                        Err(error) if error.kind() == ErrorKind::NotFound => {}
+                        Err(error) => {
+                            return Err(error)
+                                .with_context(|| format!("reading tracked file {name}"));
+                        }
+                    }
+                }
+            }
+            operand_matches.push(file_id.resolved);
         }
+        for (added_key, added_path) in &out.git_added {
+            if out.untracked.contains(added_key) {
+                continue;
+            }
+            let matches_added =
+                added_key == &target_id.key || (recursive && added_key.starts_with(&target_id.key));
+            if matches_added {
+                operand_matches.push(added_path.clone());
+            }
+        }
+        if operand_matches.is_empty() {
+            return Ok(GitRmSelection::UnmatchedOperand);
+        }
+        files.extend(operand_matches);
     }
-    Ok(files)
+    Ok(GitRmSelection::Matched(files))
 }
 
-fn stage_copy_source(src: &Path, dst: PathBuf, out: &mut ShellAnalysis) -> Result<()> {
-    if let Some(staged) = out.staged.get(src).cloned() {
-        out.stage_write(dst, staged, false)?;
-        return Ok(());
+fn stage_copy_source(
+    src: &Path,
+    dst: PathBuf,
+    mode: OverwriteMode,
+    out: &mut ShellAnalysis,
+) -> Result<bool> {
+    let src_id = crate::repo::entry_identity(src)?;
+    let dst_id = crate::repo::entry_identity(&dst)?;
+    if !out.parent_is_directory(&dst_id)? {
+        out.status = ExitStatus::Failure;
+        return Ok(false);
     }
-    if out.was_removed(src) {
+    if out.entry_exists(&dst_id.resolved)? {
+        match mode {
+            OverwriteMode::NoClobber => {
+                out.status = ExitStatus::Unknown;
+                return Ok(false);
+            }
+            OverwriteMode::Interactive => {
+                out.problems.push(ShellProblem::UnresolvedEffects {
+                    detail: "interactive copy overwrite depends on standard input".into(),
+                });
+                return Ok(false);
+            }
+            OverwriteMode::RequireAbsent => {
+                out.status = ExitStatus::Failure;
+                return Ok(false);
+            }
+            OverwriteMode::FailUnresolvedIfExists => {
+                out.problems.push(ShellProblem::UnresolvedEffects {
+                    detail: "PowerShell copy destination already exists without -Force".into(),
+                });
+                return Ok(false);
+            }
+            OverwriteMode::Force => {}
+        }
+    }
+    if let Some(staged) = out.staged_content(&src_id.resolved)?.map(str::to_owned) {
+        return out.stage_write(dst_id.resolved, staged, false);
+    }
+    if out.was_removed_key(&src_id.key) {
         out.problems.push(ShellProblem::DynamicWriteTarget {
             detail: format!("copy or move from removed source {}", src.display()),
         });
-        return Ok(());
+        return Ok(false);
     }
-    if !src.try_exists()? {
+    if out.live_fs && (src_id.non_dir_ancestor || !src_id.resolved.try_exists()?) {
         out.status = ExitStatus::Failure;
-        return Ok(());
+        return Ok(false);
     }
-    if let Some(parent) = src.parent()
+    if !out.live_fs {
+        return Ok(true);
+    }
+    if let Some(parent) = src_id.resolved.parent()
         && let Some(repo) = crate::repo::Repo::discover_readonly(parent)?
-        && let Some(rel) = repo.relative(src)?
+        && let Some(rel) = repo.relative(&src_id.resolved)?
         && !crate::inventory::selection::Selection::new(&repo)?.includes(&rel)?
     {
-        out.concealed.insert(dst, repo.root);
-        return Ok(());
+        out.concealed
+            .insert(dst_id.key, (dst_id.resolved, repo.root));
+        return Ok(true);
     }
-    if src.is_symlink()
-        || src
+    if src_id.resolved.is_symlink()
+        || src_id
+            .resolved
             .file_name()
             .and_then(|s| s.to_str())
             .is_some_and(|name| name.starts_with(".env"))
@@ -1261,17 +2287,17 @@ fn stage_copy_source(src: &Path, dst: PathBuf, out: &mut ShellAnalysis) -> Resul
         out.problems.push(ShellProblem::UnresolvedEffects {
             detail: format!("cannot inspect copy source {}", src.display()),
         });
-        return Ok(());
+        return Ok(false);
     }
-    match std::fs::read_to_string(src) {
-        Ok(content) => out.stage_write(dst, content, false),
+    match std::fs::read_to_string(&src_id.resolved) {
+        Ok(content) => out.stage_write(dst_id.resolved, content, false),
         Err(err)
             if matches!(
                 err.kind(),
                 ErrorKind::NotFound | ErrorKind::InvalidData | ErrorKind::IsADirectory
             ) =>
         {
-            Ok(())
+            Ok(true)
         }
         Err(err) => Err(err).with_context(|| format!("reading copy source {}", src.display())),
     }
@@ -1283,39 +2309,52 @@ fn stage_directory_move(src: &Path, dst: &Path, out: &mut ShellAnalysis) -> Resu
     let Some(repo) = Repo::discover_readonly(parent)? else {
         return Ok(());
     };
+    let src_id = crate::repo::entry_identity(src)?;
+    let dst_id = crate::repo::entry_identity(dst)?;
     let from = repo
-        .relative_or_uncreated(src)?
+        .relative_or_uncreated(&src_id.resolved)?
         .context("source outside work tree")?;
     let to = repo
-        .relative_or_uncreated(dst)?
+        .relative_or_uncreated(&dst_id.resolved)?
         .context("destination outside work tree")?;
-    if Path::new(&to).starts_with(&from)
-        || (!out.was_removed(dst) && dst.try_exists()?)
-        || dst.is_symlink()
-        || out.directories.contains(dst)
+    if dst_id.key.starts_with(&src_id.key)
+        || out.entry_exists(&dst_id.resolved)?
+        || dst_id.resolved.is_symlink()
         || out
             .staged
             .keys()
             .chain(out.concealed.keys())
-            .any(|path| path.starts_with(dst))
+            .any(|key| key.starts_with(&dst_id.key))
     {
         bail!("colliding directory move from {from} to {to}");
     }
     let mut selection = Selection::new(&repo)?;
     let mut paths: BTreeSet<_> = out
         .staged
-        .keys()
-        .chain(out.concealed.keys())
-        .filter(|path| path.starts_with(src))
-        .cloned()
+        .iter()
+        .filter(|(key, _)| key.starts_with(&src_id.key))
+        .map(|(_, (path, _))| path.clone())
+        .chain(
+            out.concealed
+                .iter()
+                .filter(|(key, _)| key.starts_with(&src_id.key))
+                .map(|(_, (path, _))| path.clone()),
+        )
         .collect();
     let mut dirs = out
         .directories
         .iter()
-        .filter_map(|path| path.strip_prefix(src).ok().map(|tail| dst.join(tail)))
+        .filter_map(|(key, path)| {
+            if !key.starts_with(&src_id.key) {
+                return None;
+            }
+            path.strip_prefix(&src_id.resolved)
+                .ok()
+                .map(|tail| dst_id.resolved.join(tail))
+        })
         .collect::<BTreeSet<_>>();
-    if src.try_exists()? && !out.was_removed(src) {
-        let walker = ignore::WalkBuilder::new(src)
+    if src_id.resolved.try_exists()? && !out.was_removed_key(&src_id.key) {
+        let walker = ignore::WalkBuilder::new(&src_id.resolved)
             .standard_filters(false)
             .follow_links(false)
             .build();
@@ -1329,37 +2368,45 @@ fn stage_directory_move(src: &Path, dst: &Path, out: &mut ShellAnalysis) -> Resu
                 bail!("cannot relocate a link or Git metadata: {}", path.display());
             }
             if entry.file_type().is_some_and(|kind| kind.is_dir()) {
-                if !out.was_removed(path) {
-                    dirs.insert(dst.join(path.strip_prefix(src)?));
+                if !out.was_removed(path)? {
+                    dirs.insert(dst_id.resolved.join(path.strip_prefix(&src_id.resolved)?));
                 }
                 continue;
             }
             if !entry.file_type().is_some_and(|kind| kind.is_file()) {
                 bail!("unsupported directory entry: {}", path.display());
             }
-            if !out.was_removed(path) {
+            if !out.was_removed(path)? {
                 paths.insert(path.to_owned());
             }
         }
     } else if paths.is_empty() && dirs.is_empty() {
         bail!("directory move has no remaining source: {from}");
     }
-    out.directories.extend(dirs);
-    out.directories.insert(dst.to_owned());
+    for dir_path in dirs {
+        let dir_id = crate::repo::entry_identity(&dir_path)?;
+        out.directories.insert(dir_id.key, dir_id.resolved);
+    }
+    out.directories
+        .insert(dst_id.key.clone(), dst_id.resolved.clone());
     let mut budget = 16 * 1024 * 1024_u64;
     for path in paths {
-        let target = dst.join(path.strip_prefix(src)?);
-        if let Some(root) = out.concealed.get(&path).cloned() {
-            out.concealed.insert(target, root);
+        let target = dst_id.resolved.join(path.strip_prefix(&src_id.resolved)?);
+        let path_id = crate::repo::entry_identity(&path)?;
+        let target_id = crate::repo::entry_identity(&target)?;
+        if let Some((_, root)) = out.concealed.get(&path_id.key).cloned() {
+            out.concealed
+                .insert(target_id.key, (target_id.resolved, root));
             continue;
         }
-        let content = match out.staged.get(&path) {
-            Some(content) => content.clone(),
+        let content = match out.staged.get(&path_id.key) {
+            Some((_, content)) => content.clone(),
             None => {
                 use std::io::Read;
                 let source = repo.relative(&path)?.context("redirected move source")?;
                 if !selection.includes(&source)? {
-                    out.concealed.insert(target, repo.root.clone());
+                    out.concealed
+                        .insert(target_id.key, (target_id.resolved, repo.root.clone()));
                     continue;
                 }
                 if path
@@ -1386,40 +2433,118 @@ fn stage_directory_move(src: &Path, dst: &Path, out: &mut ShellAnalysis) -> Resu
     Ok(())
 }
 
-fn stage_move(src: PathBuf, dst: PathBuf, out: &mut ShellAnalysis) -> Result<()> {
-    let src = crate::repo::entry_path(&src)?;
-    let dst = crate::repo::entry_path(&dst)?;
-    if src == dst || src.is_symlink() || dst.is_symlink() || out.is_directory(&dst)? {
+fn stage_move(
+    src: PathBuf,
+    dst: PathBuf,
+    mode: OverwriteMode,
+    out: &mut ShellAnalysis,
+) -> Result<()> {
+    let src_id = crate::repo::entry_identity(&src)?;
+    let dst_id = crate::repo::entry_identity(&dst)?;
+    if !out.parent_is_directory(&dst_id)? {
+        out.status = ExitStatus::Failure;
+        return Ok(());
+    }
+    if out.was_removed_key(&src_id.key)
+        && !out.staged.contains_key(&src_id.key)
+        && !out.directories.contains_key(&src_id.key)
+        && !out.concealed.contains_key(&src_id.key)
+    {
+        out.status = ExitStatus::Failure;
+        out.problems.push(ShellProblem::DynamicWriteTarget {
+            detail: format!("copy or move from removed source {}", src.display()),
+        });
+        return Ok(());
+    }
+    if out.live_fs && (src_id.non_dir_ancestor || !out.entry_exists(&src_id.resolved)?) {
+        out.status = ExitStatus::Failure;
+        return Ok(());
+    }
+    if src_id.key == dst_id.key {
         out.problems.push(ShellProblem::UnresolvedEffects {
             detail: "ambiguous, linked or colliding move target".into(),
         });
         return Ok(());
     }
-    if out.is_directory(&src)? {
-        if let Err(error) = stage_directory_move(&src, &dst, out) {
+    if out.entry_exists(&dst_id.resolved)? {
+        match mode {
+            OverwriteMode::NoClobber => {
+                out.status = ExitStatus::Unknown;
+                return Ok(());
+            }
+            OverwriteMode::Interactive => {
+                out.problems.push(ShellProblem::UnresolvedEffects {
+                    detail: "interactive move overwrite depends on standard input".into(),
+                });
+                return Ok(());
+            }
+            OverwriteMode::RequireAbsent => {
+                out.status = ExitStatus::Failure;
+                return Ok(());
+            }
+            OverwriteMode::FailUnresolvedIfExists => {
+                out.problems.push(ShellProblem::UnresolvedEffects {
+                    detail: "PowerShell move destination already exists without -Force".into(),
+                });
+                return Ok(());
+            }
+            OverwriteMode::Force => {}
+        }
+    }
+    if src_id.resolved.is_symlink()
+        || dst_id.resolved.is_symlink()
+        || out.is_directory(&dst_id.resolved)?
+    {
+        out.problems.push(ShellProblem::UnresolvedEffects {
+            detail: "ambiguous, linked or colliding move target".into(),
+        });
+        return Ok(());
+    }
+    if out.is_directory(&src_id.resolved)? {
+        if let Err(error) = stage_directory_move(&src_id.resolved, &dst_id.resolved, out) {
             out.problems.push(ShellProblem::UnresolvedEffects {
                 detail: format!("incomplete directory move: {error:#}"),
             });
             return Ok(());
         }
-        return out.stage_remove(src, RemovalScope::Recursive);
+        return out.stage_remove(src_id.resolved, RemovalScope::Recursive);
     }
-    if let Some(root) = out.concealed.get(&src).cloned() {
-        out.concealed.insert(dst, root);
-    } else {
-        stage_copy_source(&src, dst, out)?;
+    if let Some((_, root)) = out.concealed.get(&src_id.key).cloned() {
+        out.concealed.insert(dst_id.key, (dst_id.resolved, root));
+    } else if !stage_copy_source(&src_id.resolved, dst_id.resolved, OverwriteMode::Force, out)? {
+        return Ok(());
     }
-    out.stage_remove(src, RemovalScope::File)
+    out.stage_remove(src_id.resolved, RemovalScope::File)
+}
+
+#[derive(Clone, Copy)]
+struct MoveCopyOpts<'a> {
+    target_dir: Option<&'a str>,
+    include_sources: bool,
+    stage_contents: bool,
+    mode: OverwriteMode,
+    no_target_dir: bool,
+    allow_dir_copy: bool,
 }
 
 fn push_mv_or_cp_targets(
     dir: &Path,
     operands: &[String],
-    target_dir: Option<&str>,
-    include_sources: bool,
-    stage_contents: bool,
+    opts: MoveCopyOpts<'_>,
     out: &mut ShellAnalysis,
 ) -> Result<()> {
+    let MoveCopyOpts {
+        target_dir,
+        include_sources,
+        stage_contents,
+        mode,
+        no_target_dir,
+        allow_dir_copy,
+    } = opts;
+    if no_target_dir && (target_dir.is_some() || operands.len() != 2) {
+        out.status = ExitStatus::Failure;
+        return Ok(());
+    }
     let (dst_raw, sources) = match (target_dir, operands) {
         (Some(dest), [_, ..]) => (dest, operands),
         (None, [sources @ .., dest]) if !sources.is_empty() => (dest.as_str(), sources),
@@ -1433,20 +2558,33 @@ fn push_mv_or_cp_targets(
             return Ok(());
         }
     };
-    let dst = crate::repo::entry_path(&dir.join(dst_raw))?;
-    let dst_is_dir = out.is_directory(&dst)?;
-    if include_sources
-        && (dst.is_symlink()
-            || (!dst_is_dir
-                && (target_dir.is_some() || dst_raw.ends_with('/') || sources.len() > 1)))
-    {
+    let dst_id = crate::repo::entry_identity(&dir.join(dst_raw))?;
+    let dst = dst_id.resolved;
+    let dst_is_existing_dir = !no_target_dir && out.is_directory(&dst)?;
+    if include_sources && dst.is_symlink() {
         out.problems.push(ShellProblem::UnresolvedEffects {
             detail: "move needs an unambiguous source and destination directory".into(),
         });
         return Ok(());
     }
-    let dst_is_dir =
-        dst_is_dir || target_dir.is_some() || dst_raw.ends_with('/') || sources.len() > 1;
+    if !dst_is_existing_dir && (target_dir.is_some() || dst_raw.ends_with('/') || sources.len() > 1)
+    {
+        if out.live_fs {
+            out.status = ExitStatus::Failure;
+            return Ok(());
+        }
+        if include_sources {
+            out.problems.push(ShellProblem::UnresolvedEffects {
+                detail: "move needs an unambiguous source and destination directory".into(),
+            });
+            return Ok(());
+        }
+    }
+    let dst_is_dir = !no_target_dir
+        && (dst_is_existing_dir
+            || target_dir.is_some()
+            || dst_raw.ends_with('/')
+            || sources.len() > 1);
     for src in sources {
         let src_path = crate::repo::entry_path(&dir.join(src))?;
         let target = if dst_is_dir {
@@ -1465,9 +2603,13 @@ fn push_mv_or_cp_targets(
         }
         out.targets.push(target.clone());
         if include_sources {
-            stage_move(src_path, target, out)?;
+            stage_move(src_path, target, mode, out)?;
         } else if stage_contents {
-            stage_copy_source(&src_path, target, out)?;
+            if !allow_dir_copy && out.live_fs && out.is_directory(&src_path)? {
+                out.status = ExitStatus::Failure;
+                continue;
+            }
+            stage_copy_source(&src_path, target, mode, out)?;
         }
     }
     Ok(())
@@ -1632,7 +2774,7 @@ fn literal_stdout_of_command(
                 let mut combined = String::new();
                 for rel in file_args {
                     let abs = dir.join(rel);
-                    if let Some(staged) = out.staged.get(&abs) {
+                    if let Some(staged) = out.staged_content(&abs)? {
                         combined.push_str(staged);
                     } else {
                         match std::fs::read_to_string(&abs) {
@@ -1752,6 +2894,15 @@ fn analyze_bash_command(
         _ => ExitStatus::Unknown,
     };
     let problems_before = out.problems.len();
+    if !redirects.is_empty() && out.live_fs {
+        for redir in redirects {
+            let target_id = crate::repo::entry_identity(&cmd_dir.join(&redir.path))?;
+            if !out.parent_is_directory(&target_id)? || out.is_directory(&target_id.resolved)? {
+                out.status = ExitStatus::Failure;
+                return Ok(None);
+            }
+        }
+    }
     let literal_stdout =
         literal_stdout_of_command(&cmd, args, heredocs, vars, piped_stdin, &cmd_dir, out)?;
     if !redirects.is_empty() {
@@ -1877,6 +3028,9 @@ fn analyze_bash_command(
             let mut operands = Vec::new();
             let mut target_dir: Option<String> = None;
             let mut end_opts = false;
+            let mut mode = OverwriteMode::Force;
+            let mut no_target_dir = false;
+            let mut cp_recursive = false;
             let mut i = 0usize;
             while i < args.len() {
                 let Some(arg) = args[i].as_deref() else {
@@ -1891,7 +3045,7 @@ fn analyze_bash_command(
                     i += 1;
                     continue;
                 }
-                if !end_opts && arg.starts_with('-') {
+                if !end_opts && arg.starts_with('-') && arg != "-" {
                     if cmd == "install" && (arg == "-d" || arg == "--directory") {
                         return Ok(None);
                     }
@@ -1911,6 +3065,60 @@ fn analyze_bash_command(
                         i += 1;
                         continue;
                     }
+                    if matches!(cmd.as_str(), "mv" | "cp") {
+                        match arg {
+                            "--force" => mode = OverwriteMode::Force,
+                            "--no-clobber" => mode = OverwriteMode::NoClobber,
+                            "--interactive" => mode = OverwriteMode::Interactive,
+                            "--verbose" => {}
+                            "--no-target-directory" => no_target_dir = true,
+                            "--recursive" | "--archive" if cmd == "cp" => cp_recursive = true,
+                            short if !short.starts_with("--") => {
+                                let chars: Vec<char> = short[1..].chars().collect();
+                                for (idx, flag) in chars.iter().copied().enumerate() {
+                                    match (cmd.as_str(), flag) {
+                                        (_, 'f') => mode = OverwriteMode::Force,
+                                        (_, 'n') => mode = OverwriteMode::NoClobber,
+                                        (_, 'i') => mode = OverwriteMode::Interactive,
+                                        (_, 'v') => {}
+                                        (_, 'T') => no_target_dir = true,
+                                        (_, 't') if idx + 1 == chars.len() => {
+                                            if let Some(d) =
+                                                args.get(i + 1).and_then(|w| w.as_deref())
+                                            {
+                                                target_dir = Some(d.to_string());
+                                            } else {
+                                                out.problems.push(
+                                                    ShellProblem::DynamicWriteTarget {
+                                                        detail: format!(
+                                                            "dynamic `{cmd} -t` directory"
+                                                        ),
+                                                    },
+                                                );
+                                            }
+                                            i += 1;
+                                        }
+                                        ("cp", 'r' | 'R' | 'a') => cp_recursive = true,
+                                        ("cp", 'p' | 'P' | 'L' | 'H') => {}
+                                        _ => {
+                                            out.problems.push(ShellProblem::UnresolvedEffects {
+                                                detail: format!("unsupported `{cmd}` option {arg}"),
+                                            });
+                                            return Ok(None);
+                                        }
+                                    }
+                                }
+                            }
+                            _ => {
+                                out.problems.push(ShellProblem::UnresolvedEffects {
+                                    detail: format!("unsupported `{cmd}` option {arg}"),
+                                });
+                                return Ok(None);
+                            }
+                        }
+                        i += 1;
+                        continue;
+                    }
                     if matches!(arg, "-S" | "--suffix" | "-m" | "-o" | "-g") {
                         i += 2;
                         continue;
@@ -1921,12 +3129,23 @@ fn analyze_bash_command(
                 operands.push(arg.to_string());
                 i += 1;
             }
+            if !out.live_fs && mode == OverwriteMode::NoClobber {
+                out.problems.push(ShellProblem::UnresolvedEffects {
+                    detail: format!("cannot verify `{cmd} -n` destination existence"),
+                });
+                return Ok(None);
+            }
             push_mv_or_cp_targets(
                 &cmd_dir,
                 &operands,
-                target_dir.as_deref(),
-                cmd == "mv",
-                matches!(cmd.as_str(), "cp" | "mv" | "install"),
+                MoveCopyOpts {
+                    target_dir: target_dir.as_deref(),
+                    include_sources: cmd == "mv",
+                    stage_contents: matches!(cmd.as_str(), "cp" | "mv" | "install"),
+                    mode,
+                    no_target_dir,
+                    allow_dir_copy: cmd != "cp" || cp_recursive,
+                },
                 out,
             )?;
         }
@@ -2048,32 +3267,33 @@ fn analyze_bash_command(
                 out.targets.push(target.clone());
                 match cmd.as_str() {
                     "rm" | "unlink" => {
-                        let path = crate::repo::entry_path(&target)?;
-                        if !force
-                            && !out.staged.contains_key(&path)
-                            && !out.directories.contains(&path)
-                            && !out.concealed.contains_key(&path)
-                            && (out.was_removed(&path)
-                                || (!path.is_symlink() && !path.try_exists()?))
-                        {
+                        let id = crate::repo::entry_identity(&target)?;
+                        if out.live_fs && id.non_dir_ancestor {
                             out.status = ExitStatus::Failure;
+                            continue;
                         }
-                        out.stage_remove(path, scope)?;
+                        if !force && out.live_fs && !out.entry_exists(&id.resolved)? {
+                            out.status = ExitStatus::Failure;
+                            continue;
+                        }
+                        out.stage_remove(id.resolved, scope)?;
                     }
                     "mkdir" => {
-                        let path = crate::repo::entry_path(&target)?;
+                        let id = crate::repo::entry_identity(&target)?;
+                        if out.live_fs && id.non_dir_ancestor {
+                            out.status = ExitStatus::Failure;
+                            continue;
+                        }
                         let mut created = Vec::new();
-                        for ancestor in path.ancestors() {
+                        for ancestor in id.resolved.ancestors() {
                             if out.is_directory(ancestor)? {
-                                if !parents && ancestor == path {
+                                if !parents && ancestor == id.resolved {
                                     out.status = ExitStatus::Failure;
                                 }
                                 break;
                             }
-                            if (!parents && ancestor != path)
-                                || out.staged.contains_key(ancestor)
-                                || out.concealed.contains_key(ancestor)
-                                || (!out.was_removed(ancestor) && ancestor.try_exists()?)
+                            if (!parents && ancestor != id.resolved)
+                                || out.entry_exists(ancestor)?
                             {
                                 out.status = ExitStatus::Failure;
                                 created.clear();
@@ -2081,7 +3301,10 @@ fn analyze_bash_command(
                             }
                             created.push(ancestor.to_owned());
                         }
-                        out.directories.extend(created);
+                        for dir_path in created {
+                            let dir_id = crate::repo::entry_identity(&dir_path)?;
+                            out.directories.insert(dir_id.key, dir_id.resolved);
+                        }
                     }
                     _ => {}
                 }
@@ -2287,11 +3510,13 @@ fn analyze_bash_command(
                     let mut end_opts = false;
                     let mut recursive = false;
                     let mut cached = false;
+                    let mut force = false;
+                    let mut ignore_unmatch = false;
                     let mut operands = Vec::new();
                     for arg in rest {
                         let Some(arg) = arg.as_deref() else {
                             out.problems.push(ShellProblem::DynamicWriteTarget {
-                                detail: "dynamic `git rm` pathspec".into(),
+                                detail: format!("dynamic `git {subcmd}` pathspec"),
                             });
                             continue;
                         };
@@ -2299,22 +3524,79 @@ fn analyze_bash_command(
                             end_opts = true;
                             continue;
                         }
-                        if !end_opts && arg.starts_with('-') {
-                            cached |= arg == "--cached";
-                            if arg == "--dry-run" || (!arg.starts_with("--") && arg.contains('n')) {
-                                return Ok(None);
-                            }
-                            recursive |= !arg.starts_with("--") && arg.contains('r');
-                            if arg.starts_with("--pathspec-") || arg == "--sparse" {
-                                out.problems.push(ShellProblem::DynamicWriteTarget {
-                                    detail: "external `git rm` pathspec".into(),
-                                });
+                        if !end_opts && arg.starts_with('-') && arg != "-" {
+                            if subcmd == "rm" {
+                                match arg {
+                                    "--cached" => cached = true,
+                                    "--dry-run" => return Ok(None),
+                                    "--force" => force = true,
+                                    "--quiet" => {}
+                                    "--ignore-unmatch" => ignore_unmatch = true,
+                                    opt if opt.starts_with("--pathspec-") || opt == "--sparse" => {
+                                        out.problems.push(ShellProblem::DynamicWriteTarget {
+                                            detail: "external `git rm` pathspec".into(),
+                                        });
+                                    }
+                                    short if !short.starts_with("--") => {
+                                        for flag in short[1..].chars() {
+                                            match flag {
+                                                'n' => return Ok(None),
+                                                'r' => recursive = true,
+                                                'f' => force = true,
+                                                'q' => {}
+                                                _ => {
+                                                    out.problems.push(
+                                                        ShellProblem::UnresolvedEffects {
+                                                            detail: format!(
+                                                                "unsupported `git rm` option {arg}"
+                                                            ),
+                                                        },
+                                                    );
+                                                }
+                                            }
+                                        }
+                                    }
+                                    _ => {
+                                        out.problems.push(ShellProblem::UnresolvedEffects {
+                                            detail: format!("unsupported `git rm` option {arg}"),
+                                        });
+                                    }
+                                }
+                            } else {
+                                match arg {
+                                    "--dry-run" => return Ok(None),
+                                    "--force" => force = true,
+                                    "--verbose" => {}
+                                    short if !short.starts_with("--") => {
+                                        for flag in short[1..].chars() {
+                                            match flag {
+                                                'n' => return Ok(None),
+                                                'f' => force = true,
+                                                'v' => {}
+                                                _ => {
+                                                    out.problems.push(
+                                                        ShellProblem::UnresolvedEffects {
+                                                            detail: format!(
+                                                                "unsupported `git mv` option {arg}"
+                                                            ),
+                                                        },
+                                                    );
+                                                }
+                                            }
+                                        }
+                                    }
+                                    _ => {
+                                        out.problems.push(ShellProblem::UnresolvedEffects {
+                                            detail: format!("unsupported `git mv` option {arg}"),
+                                        });
+                                    }
+                                }
                             }
                             continue;
                         }
                         if arg.starts_with(':') || arg.contains(['*', '?', '[']) {
                             out.problems.push(ShellProblem::DynamicWriteTarget {
-                                detail: "nonliteral `git rm` pathspec".into(),
+                                detail: format!("nonliteral `git {subcmd}` pathspec"),
                             });
                             continue;
                         }
@@ -2329,35 +3611,147 @@ fn analyze_bash_command(
                             out.problems.push(ShellProblem::UnresolvedEffects {
                                 detail: "git mv after an index removal".into(),
                             });
-                        } else {
-                            push_mv_or_cp_targets(&git_dir, &operands, None, true, true, out)?;
-                        }
-                        out.uncertain_index = true;
-                    } else if out.problems.is_empty() {
-                        match tracked_removals(&git_dir, &operands, recursive) {
-                            Ok(files) => {
-                                let mut selected = false;
-                                for path in files {
-                                    if !out.untracked.insert(path.clone()) {
-                                        continue;
-                                    }
-                                    selected = true;
-                                    if !cached {
-                                        out.targets.push(path.clone());
-                                        out.stage_remove(path, RemovalScope::File)?;
-                                    }
+                        } else if !out.problems.is_empty() {
+                            return Ok(None);
+                        } else if !out.live_fs {
+                            push_mv_or_cp_targets(
+                                &git_dir,
+                                &operands,
+                                MoveCopyOpts {
+                                    target_dir: None,
+                                    include_sources: true,
+                                    stage_contents: true,
+                                    mode: OverwriteMode::Force,
+                                    no_target_dir: false,
+                                    allow_dir_copy: true,
+                                },
+                                out,
+                            )?;
+                        } else if let [sources @ .., _dest] = operands.as_slice()
+                            && !sources.is_empty()
+                        {
+                            match select_git_removals(&git_dir, sources, true, true, true, out) {
+                                Ok(GitRmSelection::Matched(_)) => {
+                                    let mode = if force {
+                                        OverwriteMode::Force
+                                    } else {
+                                        OverwriteMode::RequireAbsent
+                                    };
+                                    push_mv_or_cp_targets(
+                                        &git_dir,
+                                        &operands,
+                                        MoveCopyOpts {
+                                            target_dir: None,
+                                            include_sources: true,
+                                            stage_contents: true,
+                                            mode,
+                                            no_target_dir: false,
+                                            allow_dir_copy: true,
+                                        },
+                                        out,
+                                    )?;
                                 }
-                                if !selected {
-                                    out.problems.push(ShellProblem::UnresolvedEffects {
-                                        detail: "no remaining tracked paths for git rm".into(),
+                                Ok(
+                                    GitRmSelection::UnmatchedOperand
+                                    | GitRmSelection::ModifiedWithoutForce,
+                                ) => {
+                                    out.status = ExitStatus::Failure;
+                                }
+                                Err(error) => {
+                                    out.problems.push(ShellProblem::DynamicWriteTarget {
+                                        detail: format!(
+                                            "cannot establish the tracked `git mv` selection: {error:#}"
+                                        ),
                                     });
                                 }
                             }
-                            Err(error) => out.problems.push(ShellProblem::DynamicWriteTarget {
-                                detail: format!(
-                                    "cannot establish the tracked `git rm` selection: {error:#}"
-                                ),
-                            }),
+                        } else {
+                            out.status = ExitStatus::Failure;
+                            out.problems.push(ShellProblem::UnresolvedEffects {
+                                detail: "git mv requires a source and destination".into(),
+                            });
+                        }
+                        out.uncertain_index = true;
+                    } else if out.problems.is_empty() {
+                        if ignore_unmatch {
+                            if operands.is_empty() {
+                                out.status = ExitStatus::Failure;
+                            } else {
+                                let mut matched_all = Vec::new();
+                                let mut modified_blocked = false;
+                                for operand in &operands {
+                                    match select_git_removals(
+                                        &git_dir,
+                                        std::slice::from_ref(operand),
+                                        recursive,
+                                        force,
+                                        cached,
+                                        out,
+                                    ) {
+                                        Ok(GitRmSelection::Matched(files)) => {
+                                            matched_all.extend(files);
+                                        }
+                                        Ok(GitRmSelection::UnmatchedOperand) => {}
+                                        Ok(GitRmSelection::ModifiedWithoutForce) => {
+                                            modified_blocked = true;
+                                            break;
+                                        }
+                                        Err(error) => {
+                                            out.problems.push(ShellProblem::DynamicWriteTarget {
+                                                detail: format!(
+                                                    "cannot establish the tracked `git rm` selection: {error:#}"
+                                                ),
+                                            });
+                                            modified_blocked = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                                if modified_blocked {
+                                    out.status = ExitStatus::Failure;
+                                } else {
+                                    out.status = ExitStatus::Mutation;
+                                    for path in matched_all {
+                                        let id = crate::repo::entry_identity(&path)?;
+                                        out.untracked.insert(id.key.clone());
+                                        out.git_added.remove(&id.key);
+                                        if !cached {
+                                            out.targets.push(id.resolved.clone());
+                                            out.stage_remove(id.resolved, RemovalScope::File)?;
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            match select_git_removals(
+                                &git_dir, &operands, recursive, force, cached, out,
+                            ) {
+                                Ok(GitRmSelection::Matched(files)) => {
+                                    out.status = ExitStatus::Mutation;
+                                    for path in files {
+                                        let id = crate::repo::entry_identity(&path)?;
+                                        out.untracked.insert(id.key.clone());
+                                        out.git_added.remove(&id.key);
+                                        if !cached {
+                                            out.targets.push(id.resolved.clone());
+                                            out.stage_remove(id.resolved, RemovalScope::File)?;
+                                        }
+                                    }
+                                }
+                                Ok(
+                                    GitRmSelection::UnmatchedOperand
+                                    | GitRmSelection::ModifiedWithoutForce,
+                                ) => {
+                                    out.status = ExitStatus::Failure;
+                                }
+                                Err(error) => {
+                                    out.problems.push(ShellProblem::DynamicWriteTarget {
+                                        detail: format!(
+                                            "cannot establish the tracked `git rm` selection: {error:#}"
+                                        ),
+                                    });
+                                }
+                            }
                         }
                     }
                 }
@@ -2699,7 +4093,7 @@ fn walk_bash_node(
                     {
                         let mut alternate_dir = dir.clone();
                         let mut alternate_vars = vars.clone();
-                        let mut alternate = ShellAnalysis::default();
+                        let mut alternate = ShellAnalysis::for_cwd(dir);
                         walk_bash_node(
                             child,
                             source,
@@ -2713,6 +4107,7 @@ fn walk_bash_node(
                             || !alternate.staged.is_empty()
                             || !alternate.removed_paths.is_empty()
                             || !alternate.untracked.is_empty()
+                            || !alternate.git_added.is_empty()
                             || alternate.uncertain_index
                             || alternate_dir != *dir
                             || alternate_vars != *vars
@@ -3062,9 +4457,10 @@ fn collect_shell_write_analysis(
 }
 
 pub fn shell_write_analysis(cwd: &str, command: &str) -> Result<ShellAnalysis> {
-    let mut analysis = ShellAnalysis::default();
+    let cwd_path = Path::new(cwd);
+    let mut analysis = ShellAnalysis::for_cwd(cwd_path);
     let vars = HashMap::new();
-    collect_shell_write_analysis(command, Path::new(cwd), &vars, 0, &mut analysis)?;
+    collect_shell_write_analysis(command, cwd_path, &vars, 0, &mut analysis)?;
     analysis.finalize();
     Ok(analysis)
 }
@@ -3543,9 +4939,14 @@ fn walk_ps_node(
                             push_mv_or_cp_targets(
                                 state.dir,
                                 &[src.to_string(), dst.to_string()],
-                                None,
-                                method == "move",
-                                true,
+                                MoveCopyOpts {
+                                    target_dir: None,
+                                    include_sources: method == "move",
+                                    stage_contents: true,
+                                    mode: OverwriteMode::Force,
+                                    no_target_dir: false,
+                                    allow_dir_copy: true,
+                                },
                                 state.out,
                             )?;
                         } else {
@@ -3884,7 +5285,7 @@ fn analyze_ps_command(
             if let (Some(parent), Some(new_n)) = (src_path.parent(), new_name) {
                 let dst = parent.join(new_n);
                 out.targets.push(dst.clone());
-                stage_move(src_path, dst, out)?;
+                stage_move(src_path, dst, OverwriteMode::Force, out)?;
             } else {
                 out.problems.push(ShellProblem::UnresolvedEffects {
                     detail: "missing PowerShell rename destination".into(),
@@ -3895,6 +5296,14 @@ fn analyze_ps_command(
     }
     let moving = matches!(cmd, "move-item" | "mi" | "mv" | "move");
     if moving || matches!(cmd, "copy-item" | "ci" | "cpi" | "cp" | "copy") {
+        let has_force = args
+            .iter()
+            .any(|arg| matches!(arg, PsArg::Param(p) if p == "-force"));
+        let mode = if has_force || !out.live_fs {
+            OverwriteMode::Force
+        } else {
+            OverwriteMode::FailUnresolvedIfExists
+        };
         named_targets.extend(positional);
         named_targets.extend(destination);
         if named_targets.len() != 2 || named_targets.iter().any(|p| p.contains(['*', '?', '['])) {
@@ -3902,7 +5311,19 @@ fn analyze_ps_command(
                 detail: format!("cannot establish PowerShell {cmd} operands"),
             });
         } else {
-            push_mv_or_cp_targets(dir, &named_targets, None, moving, true, out)?;
+            push_mv_or_cp_targets(
+                dir,
+                &named_targets,
+                MoveCopyOpts {
+                    target_dir: None,
+                    include_sources: moving,
+                    stage_contents: true,
+                    mode,
+                    no_target_dir: false,
+                    allow_dir_copy: true,
+                },
+                out,
+            )?;
         }
         return Ok(None);
     }
@@ -3981,16 +5402,18 @@ fn collect_ps_write_analysis(
 }
 
 pub fn powershell_write_analysis(cwd: &str, command: &str) -> Result<ShellAnalysis> {
-    let mut analysis = ShellAnalysis::default();
+    let cwd_path = Path::new(cwd);
+    let mut analysis = ShellAnalysis::for_cwd(cwd_path);
     let vars = HashMap::new();
-    collect_ps_write_analysis(command, Path::new(cwd), &vars, 0, &mut analysis)?;
+    collect_ps_write_analysis(command, cwd_path, &vars, 0, &mut analysis)?;
     analysis.finalize();
     Ok(analysis)
 }
 
 pub fn python_write_analysis(cwd: &str, code: &str) -> Result<ShellAnalysis> {
-    let mut analysis = ShellAnalysis::default();
-    python_eval_write_analysis(code, Path::new(cwd), &mut analysis)?;
+    let cwd_path = Path::new(cwd);
+    let mut analysis = ShellAnalysis::for_cwd(cwd_path);
+    python_eval_write_analysis(code, cwd_path, &mut analysis)?;
     analysis.finalize();
     Ok(analysis)
 }

@@ -31,6 +31,7 @@ fn removal_selection_checks_the_final_overlay_in_every_host() -> Result<()> {
     )?;
     f.write("nested/lib/data.json", "{}")?;
     f.write("ignored/opaque.ts", "export const hidden = 1;")?;
+    f.write("ignored/caller.ts", "export const existing = 1;")?;
     f.write(".gitignore", "/ignored/\n")?;
     f.write("container/nested/existing.ts", "export const prior = 1;")?;
     f.write(
@@ -148,6 +149,30 @@ fn removal_selection_checks_the_final_overlay_in_every_host() -> Result<()> {
             ("mv src/value.ts replacement.ts", true),
             ("mv src/value.ts replacement.ts && echo 'import { value } from \"./replacement\"; export const answer = value + 1;' > caller.ts", false),
             ("rm src/value.ts caller.ts", false),
+            ("rm src/value.ts && mv src-2/unused.ts absent/new.ts && rm caller.ts", true),
+            ("rm src/value.ts && cp src-2/unused.ts absent/new.ts && rm caller.ts", true),
+            ("rm src/value.ts && echo x > absent/new.ts && rm caller.ts", true),
+            ("rm src/value.ts && echo x | tee absent/new.ts && rm caller.ts", true),
+            ("rm src/value.ts && mv -n caller.ts ignored/caller.ts", true),
+            ("rm src/value.ts && mv --no-clobber caller.ts ignored/caller.ts", true),
+            ("rm src/value.ts && mv -fn caller.ts ignored/caller.ts", true),
+            ("rm src/value.ts && mv -nf caller.ts ignored/caller.ts", false),
+            ("rm src/value.ts && mv -n caller.ts ignored/fresh.ts", false),
+            ("rm src/value.ts && mv -i caller.ts ignored/caller.ts", true),
+            ("rm src/value.ts && git mv caller.ts ignored/caller.ts", true),
+            ("rm src/value.ts && git mv -f caller.ts ignored/caller.ts", false),
+            ("rm src/value.ts && git rm -f --cached src-2/unused.ts && git rm -f src-2/unused.ts caller.ts", true),
+            ("rm src/value.ts && git rm -f --cached src-2/unused.ts && git rm -f --ignore-unmatch src-2/unused.ts caller.ts", false),
+            ("rm src/value.ts && git rm -rf --cached pkg-2 && git rm -rf pkg-2 caller.ts", true),
+            ("rm src/value.ts && echo '// mod' >> caller.ts && git rm caller.ts", true),
+            (r#"python3 -c "from pathlib import Path; p = Path('src/value.ts'); q = p; q.rename('new.ts')""#, true),
+            (r#"python3 -c "from pathlib import Path; p = q = Path('src/value.ts'); q.unlink()""#, true),
+            (r#"python3 -c "from pathlib import Path; d = Path('src'); (d / 'value.ts').unlink()""#, true),
+            (r#"python3 -c "from pathlib import Path as P; P('src/value.ts').unlink()""#, true),
+            (r#"python3 -c "from os import unlink; unlink('src/value.ts')""#, true),
+            (r#"python3 -c "import shutil; shutil.rmtree('src')""#, true),
+            (r#"python3 -c "from pathlib import Path; p, q = Path('src/value.ts'), Path('src-2/unused.ts'); q.rename('ok.ts')""#, false),
+            (r#"python3 -c "from pathlib import Path; dst = 'else.ts'; Path('src-2/unused.ts').rename(dst)""#, false),
         ].into_iter().enumerate() {
             let id = format!("{host}-{step}");
             let payload = match host {

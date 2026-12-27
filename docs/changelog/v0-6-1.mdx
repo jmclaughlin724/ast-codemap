@@ -1,0 +1,19 @@
+---
+title: 0.6.1
+description: Harden filesystem identity, shell and Python edit checks, JSX reachability, and Codex patch fuzzy matching.
+type: changelog
+date: "2026-12-27T00:00:00Z"
+changelog:
+  version: 0.6.1
+  category: Fixes
+---
+
+Pre-edit `apply_patch` reconstruction for Codex and Hermes now mirrors upstream `codex-rs/apply-patch` semantics. It tracks per-line `LF`, `CRLF`, and `CR` endings without dropping trailing blank lines, matches `@@` anchors and hunks across exact, right-trimmed, trimmed, and Unicode punctuation-normalized passes, retries trailing empty-line sentinels at end of file, and preserves original matched context lines.
+
+Filesystem identity probing now checks volume case and Unicode equivalence across `check_edits`, `apply_patch`, and `OverlayFs`, rejecting colliding uncreated paths, parents, and directory spellings before writes reach disk.
+
+Shell and Python hook analysis now enforces destination-parent preconditions, strict move and copy overwrite flags (`-n`, `-f`, `-i`, `-T`), atomic per-operand virtual Git index selection, and fail-closed Python abstract binding propagation across all four hook hosts.
+
+`codemap/alias` JSX reachability now uses forward control-flow and constant-truthiness analysis instead of bottom-up return ancestry. POSIX plugin launchers clamp backward wall-clock steps when measuring remaining timeouts.
+
+Antigravity plugin instructions are deduplicated, the release rule is scoped to release paths, and a manual release skill documents the full verification and publication flow.

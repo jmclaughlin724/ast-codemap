@@ -394,8 +394,15 @@ fn antigravity_pre_invocation_debounces_and_refreshes_after_compaction_or_prompt
         );
     }
     let start_out: AntigravitySessionStartOutput = serde_json::from_slice(&start.stdout)?;
-    if start_out.inject_steps.is_empty() {
-        bail!("session-start must inject startup briefing");
+    let start_msg = match start_out.inject_steps.first() {
+        Some(AntigravityInjectStep::SystemMessage(m)) => m.system_message.as_str(),
+        other => bail!("session-start must inject startup briefing, got {other:?}"),
+    };
+    if !start_msg.contains("codemap indexed")
+        || !start_msg.contains("Prefer the ast-codemap MCP tools")
+        || start_msg.contains("repo_map({")
+    {
+        bail!("unexpected Antigravity SessionStart briefing: {start_msg}");
     }
 
     let turn1_clean = f.codemap(

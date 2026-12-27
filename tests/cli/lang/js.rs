@@ -66,6 +66,22 @@ fn jsx_composition_matches_proposed_and_persisted_alias_diagnostics() -> Result<
             "export function Button(p) { return <Base disabled={other.disabled} />; }",
             false,
         ),
+        (
+            "export const Button = p => false && <Base {...p} />;",
+            false,
+        ),
+        (
+            "export const Button = p => true ? null : <Base {...p} />;",
+            false,
+        ),
+        (
+            "export function Button(p) { return null; return <Base {...p} />; }",
+            false,
+        ),
+        (
+            "export function Button(p) { if (p.hidden) return null; return <Base {...p} />; }",
+            true,
+        ),
     ] {
         let source = format!("import {{ Button as Base }} from 'external-controls';\n{body}");
         let request = serde_json::to_string(&[ProposedFileArg::Write {

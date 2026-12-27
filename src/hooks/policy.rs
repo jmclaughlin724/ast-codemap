@@ -1307,7 +1307,11 @@ pub fn session_start_summary(
             "Prefer the native ast-codemap tools (codemap_repo_map, codemap_file_context, codemap_impact, codemap_symbol_search, codemap_ownership, codemap_diagnostics, codemap_project_info, codemap_check_edits; repo defaults to the active workspace {:?}) {search_fallback} for repository structure, symbol declarations, importers, blast radius, tests, ownership/co-changes, diagnostics, and project commands, and check `codemap_impact` before editing a depended-on file. Every tool reads the live Oxc/tree-sitter AST and oxc_resolver index: `codemap_symbol_search` already includes both top-level declarations and methods of top-level classes (excluding imports/require/call sites), and reports output truncation separately from index coverage. Follow next_cursor and check coverage_complete and diagnostics before concluding absence. For impact require selection_complete=true and no changed_not_indexed; missing means unknown. Check non-import consumers before removal. Avoid redundant {crosscheck_tools} and {type_fallback}.",
             repo.root.display().to_string()
         ),
-        HookAgent::Claude | HookAgent::Codex | HookAgent::Antigravity => format!(
+        HookAgent::Antigravity => format!(
+            "Prefer the ast-codemap MCP tools (repo={:?}) {search_fallback} and check `impact` before editing a depended-on file; avoid redundant {crosscheck_tools} and {type_fallback}.",
+            repo.root.display().to_string()
+        ),
+        HookAgent::Claude | HookAgent::Codex => format!(
             "Prefer the ast-codemap MCP tools (repo={:?}) {search_fallback} for repository structure, symbol declarations, importers, blast radius, tests, ownership/co-changes, diagnostics, and project commands, and check `impact` before editing a depended-on file: repo_map({{focus?,limit?,repo?}}), file_context({{path,repo?}}), impact({{paths?,base?,repo?}}), symbol_search({{query,kind?,path_prefix?,exported_only?,limit?,repo?}}), ownership({{path_prefix?,repo?}}), diagnostics({{path_prefix?,repo?}}), project_info({{repo?}}), check_edits({{proposed_files?,paths?,repo?}}). Every tool reads the live Oxc/tree-sitter AST and oxc_resolver index: `symbol_search` already includes both top-level declarations and methods of top-level classes (excluding imports/require/call sites), and reports output truncation separately from index coverage. Follow next_cursor and check coverage_complete and diagnostics before concluding absence. For impact require selection_complete=true and no changed_not_indexed; missing means unknown. Check non-import consumers before removal. Avoid redundant {crosscheck_tools} and {type_fallback}.",
             repo.root.display().to_string()
         ),
@@ -1408,7 +1412,8 @@ pub fn check_edits_report(
             anyhow::bail!("choose only one of proposed files, working-tree paths, or --base");
         }
         let mut checked_paths = Vec::with_capacity(proposed.len());
-        let mut seen = BTreeSet::new();
+        let mut seen_keys: BTreeMap<String, String> = BTreeMap::new();
+        let mut dir_spellings: HashMap<String, String> = HashMap::new();
         let mut writes = Vec::new();
         let mut removed = Vec::new();
         for item in proposed {
@@ -1419,9 +1424,31 @@ pub fn check_edits_report(
             if path.is_empty() || path.ends_with('/') || path.contains('\0') {
                 anyhow::bail!("invalid file path {path:?}");
             }
-            let rel = validated_check_path(repo, Path::new(&path))?;
+            let raw_path = Path::new(&path);
+            let raw_abs = if raw_path.is_absolute() {
+                raw_path.to_path_buf()
+            } else {
+                repo.root.join(raw_path)
+            };
+            let identity = crate::repo::entry_identity(&raw_abs)?;
+            if identity.non_dir_ancestor {
+                anyhow::bail!("invalid parent of {path}");
+            }
+            let rel = identity
+                .resolved
+                .strip_prefix(&repo.root)
+                .ok()
+                .and_then(crate::repo::rel_string)
+                .ok_or_else(|| {
+                    anyhow!(
+                        "{} is outside repository {}",
+                        raw_abs.display(),
+                        repo.root.display()
+                    )
+                })?;
             let abs = repo.root.join(&rel);
-            if !seen.insert(abs.clone()) {
+            let rel_key = repo.rel_fs_key(&rel)?;
+            if seen_keys.insert(rel_key, rel.clone()).is_some() {
                 anyhow::bail!("duplicate proposed path: {rel}");
             }
             if repo.root.join(&path) != abs {
@@ -1447,9 +1474,30 @@ pub fn check_edits_report(
             }
             checked_paths.push(rel);
         }
-        for path in &seen {
-            if path.ancestors().skip(1).any(|p| seen.contains(p)) {
-                anyhow::bail!("proposed file collides with parent: {}", path.display());
+        for (rel_key, rel) in &seen_keys {
+            let mut prefix = rel_key.as_str();
+            while let Some((parent, _)) = prefix.rsplit_once('/') {
+                if seen_keys.contains_key(parent) {
+                    anyhow::bail!(
+                        "proposed file collides with parent: {}",
+                        repo.root.join(rel).display()
+                    );
+                }
+                prefix = parent;
+            }
+        }
+        for rel in &checked_paths {
+            let mut prefix = rel.as_str();
+            while let Some((parent, _)) = prefix.rsplit_once('/') {
+                let parent_key = repo.rel_fs_key(parent)?;
+                if let Some(previous) = dir_spellings.insert(parent_key, parent.to_owned())
+                    && previous != parent
+                {
+                    anyhow::bail!(
+                        "conflicting proposed directory spelling: {previous} vs {parent}"
+                    );
+                }
+                prefix = parent;
             }
         }
         let analysis = analyze_proposed_edits(repo, store, ex, &writes, &removed)?;
