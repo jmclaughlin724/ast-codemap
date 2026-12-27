@@ -28,8 +28,8 @@ The concrete failure mode that motivated it: take `public/app/features/alerting/
 
 What ast-codemap does instead:
 - Parses TypeScript/JS (`oxc` + `oxc_resolver`), Rust, Python, and Go (`tree-sitter`) plus `CODEOWNERS` and rename-aware `.git` history (`gix`) for every tracked file into a local `.codemap/index-v*.sqlite3` file. Zero cloud calls, zero background daemon, `#![forbid(unsafe_code)]`.
-- Indexes `grafana/grafana` (18,472 source files) and `microsoft/vscode` (17,365 source files) in one cold parallel pass; after that, a `stat`-based incremental resync skips every file whose `mtime` and size are unchanged.
-- Delivers context via 9 read-only stdio MCP tools (`repo_map`, `file_context`, `impact`, `symbol_search`, `ownership`, `diagnostics`, `project_info`, `check_edits`, `hook_evaluate`), a diagnostics LSP (`codemap lsp`), and automatic fail-closed lifecycle hooks for Claude Code (16 events + resident `mcp_tool`), OpenAI Codex (8 events), Google Antigravity (5 events + always-on `rules/AGENTS.md`), and Nous Hermes Agent (native unified Hermes v2 plugin with 8 tools, 7 hooks, 2 middleware stages, and Desktop pane/chip) — plus standard stdio MCP for Cursor, Windsurf, Zed, and CI.
+- Indexes `grafana/grafana` (18,472 source files) and `microsoft/vscode` (17,365 source files) in one cold parallel pass; after that, incremental sync checks source hashes and reuses unchanged extractions.
+- Delivers context via 8 read-only stdio MCP queries (`repo_map`, `file_context`, `impact`, `symbol_search`, `ownership`, `diagnostics`, `project_info`, `check_edits`), one stateful lifecycle tool (`hook_evaluate`), a diagnostics LSP (`codemap lsp`), and automatic fail-closed lifecycle hooks for Claude Code (16 events + resident `mcp_tool`), OpenAI Codex (8 events), Google Antigravity (5 events + always-on `rules/AGENTS.md`), and Nous Hermes Agent (native unified Hermes v2 plugin with 8 tools, 7 hooks, 2 middleware stages, and Desktop pane/chip) — plus standard stdio MCP for Cursor, Windsurf, Zed, and CI.
 
 We also wrote a reproducible headless A/B harness (https://github.com/jmclaughlin724/ast-codemap/blob/v0.5.5/scripts/bench-headless-agents.mts) that runs coding agent CLIs against a pinned `grafana/grafana` commit with and without ast-codemap (OpenAI Codex is also supported via `--only codex`):
 - Claude Code: far fewer turns, fewer total tokens, and much faster.
@@ -59,7 +59,7 @@ Happy to answer questions about the parser/resolver tradeoffs, barrel symbol fil
 
 ### Q2: "How does this differ from Aider's tree-sitter repo map?"
 
-> Aider pioneered the PageRank + stripped-skeleton repo map idea, and `codemap map` builds directly on that intuition. The main differences are: (1) real module resolution (`oxc_resolver` for `tsconfig` paths, ESM `.js`→`.ts` aliases, `package.json` `"exports"`/`#imports`, and pure barrel `index.ts` symbol filtering — even with no `node_modules`), rather than identifier-name co-occurrence; (2) persistent incremental SQLite WAL graph (`index-v*.sqlite3`, fast `stat` sync on Grafana and VS Code); (3) automatic fail-closed lifecycle hooks, `codemap lsp`, and 9 read-only MCP tools; (4) `CODEOWNERS`, rename-aware `gix` co-changes, load-time vs. `import type` cycle separation, and `sqlx`/`include_str!`/`//go:embed` cross-language edges linking code to `.sql` and embedded assets.
+> Aider pioneered the PageRank + stripped-skeleton repo map idea, and `codemap map` builds directly on that intuition. The main differences are: (1) real module resolution (`oxc_resolver` for `tsconfig` paths, ESM `.js`→`.ts` aliases, `package.json` `"exports"`/`#imports`, and pure barrel `index.ts` symbol filtering — even with no `node_modules`), rather than identifier-name co-occurrence; (2) persistent incremental SQLite WAL graph (`index-v*.sqlite3`, source hashes for incremental reuse); (3) automatic fail-closed lifecycle hooks, `codemap lsp`, and 8 read-only MCP queries; (4) `CODEOWNERS`, rename-aware `gix` co-changes, load-time vs. `import type` cycle separation, and `sqlx`/`include_str!`/`//go:embed` cross-language edges linking code to `.sql` and embedded assets.
 
 ### Q3: "What about dynamic imports, reflection, or metaprogramming?"
 
@@ -71,7 +71,7 @@ Happy to answer questions about the parser/resolver tradeoffs, barrel symbol fil
 
 ### Q5: "Does indexing slow down every edit in huge monorepos?"
 
-> No. A single edited file re-indexes alone, a `stat` resync of an unchanged tree re-parses no file, repeat `PreToolUse` hooks short-circuit via `hook_seen`, and `PostToolUse` runs an incremental broken-import + boundary check (with full load-time cycle checks in `codemap diagnostics`). The Criterion medians for each of these on `grafana/grafana` (and scaling numbers through `microsoft/vscode`) are in the engine microbenchmarks: https://jmclaughlin724.github.io/ast-codemap/benchmarks#engine-microbenchmarks. Hooks also stay completely silent (zero disk/token overhead) in any repository without `.codemap.toml` or `.codemap/config.toml`.
+> No. An unchanged tree normally needs no new parsing. Sync checks source hashes before reusing extracted data, repeat `PreToolUse` hooks short-circuit via `hook_seen`, and `PostToolUse` runs an incremental broken-import + boundary check (with full load-time cycle checks in `codemap diagnostics`). The Criterion medians for each of these on `grafana/grafana` (and scaling numbers through `microsoft/vscode`) are in the engine microbenchmarks: https://jmclaughlin724.github.io/ast-codemap/benchmarks#engine-microbenchmarks. Hooks also stay completely silent (zero disk/token overhead) in any repository without `.codemap.toml` or `.codemap/config.toml`.
 
 ### Q6: "Why does `ast-codemap` separate `import type` in cycle detection?"
 

@@ -84,10 +84,17 @@ jobs:
           reference="$RUNNER_TEMP/$archive"
           curl -fsSL --max-time 60 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$tag/$archive" -o "$reference"
           test "\"$(shasum -a 256 < "$reference" | cut -d' ' -f1)\"" = "$digest"
+          git show "$sha:docs/_generated/tools/impact.output.schema.json" > "$RUNNER_TEMP/impact-schema.json"
+          selection=$(jq -er '
+            if .properties.selection_complete.type == "boolean" and (.required | index("selection_complete") != null) then "directory"
+            elif (.properties | has("selection_complete") | not) and (.required | index("changed_not_indexed") != null) then "file"
+            else error("invalid impact selection contract") end' "$RUNNER_TEMP/impact-schema.json")
           fixture="$RUNNER_TEMP/fixture"
-          mkdir -p "$fixture/src"
+          mkdir -p "$fixture/src" "$fixture/providers"
           printf 'export const b = 1;\n' > "$fixture/src/b.ts"
           printf 'import { b } from "./b";\nexport const a = b;\n' > "$fixture/src/a.ts"
+          printf 'export const value = 1;\n' > "$fixture/providers/value.ts"
+          printf 'import { value } from "./providers/value"; export const result = value + 1;\n' > "$fixture/consumer.ts"
           git -C "$fixture" init -q
           git -C "$fixture" -c user.name=ci -c user.email=ci@example.invalid add -A
           git -C "$fixture" -c user.name=ci -c user.email=ci@example.invalid commit -q -m fixture
@@ -104,9 +111,24 @@ jobs:
             test "$("$plugin_root/scripts/codemap" --version)" = "codemap ${tag#v}"
             tar -xOzf "$reference" codemap-aarch64-apple-darwin/codemap | cmp - "$PLUGIN_DATA/bin/$tag/codemap"
             if [[ ! -e "$fixture/.codemap.toml" ]]; then (cd "$fixture" && "$plugin_root/scripts/codemap" init); fi
-            npx --no-install mcp-inspector --cli "$plugin_root/scripts/codemap" mcp \
-              --method tools/call --tool-name file_context --tool-arg repo="$fixture" path=src/b.ts > "$RUNNER_TEMP/call.json"
+            inspector=(npx --no-install mcp-inspector --cli "$plugin_root/scripts/codemap" mcp
+              -e "PLUGIN_DATA=$PLUGIN_DATA" -e CODEMAP_NO_DOWNLOAD=1 --method tools/call)
+            "${inspector[@]}" --tool-name file_context --tool-arg repo="$fixture" path=src/b.ts > "$RUNNER_TEMP/call.json"
             jq -e '.isError != true and .structuredContent.path == "src/b.ts" and .structuredContent.direct_dependents == 1' "$RUNNER_TEMP/call.json"
+            seed=providers/value.ts
+            if [[ "$selection" == directory ]]; then seed=providers; fi
+            for missing in '[]' '["missing.ts"]'; do
+              paths=$(jq -cn --arg seed "$seed" --argjson missing "$missing" '[$seed] + $missing')
+              "${inspector[@]}" --tool-name impact --tool-arg repo="$fixture" paths="$paths" > "$RUNNER_TEMP/impact.json"
+              jq -e --arg selection "$selection" --argjson missing "$missing" '
+                .isError != true and (.structuredContent |
+                  .coverage_complete == true and .truncated == false and
+                  .changed == (["providers/value.ts"] + $missing | sort) and
+                  .changed_not_indexed == $missing and .direct_dependents == 1 and
+                  .dependents == [{path: "consumer.ts", depth: 1}] and
+                  (if $selection == "directory" then .selection_complete == ($missing == [])
+                   else has("selection_complete") | not end))' "$RUNNER_TEMP/impact.json"
+            done
           done
 
   codex-marketplace:

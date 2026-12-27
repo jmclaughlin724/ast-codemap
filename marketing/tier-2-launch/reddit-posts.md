@@ -13,7 +13,7 @@
 ````markdown
 I got tired of watching Claude Code burn turn after turn of `Glob`/`Grep`/`Read` figuring out what breaks when editing a file — and still missing indirect callers behind intermediate layers and many of the relevant test suites.
 
-So I built **ast-codemap** (`v0.5.7`, MIT, pure Rust + local SQLite WAL) as a native Claude Code marketplace plugin with **7 read-only MCP tools** and **automatic lifecycle hooks** (`SessionStart`, `PreToolUse`, `PostToolUse`, `FileChanged`, `SessionEnd`).
+So I built **ast-codemap** (`v0.6.0`, MIT, pure Rust + local SQLite WAL) as a native Claude Code marketplace plugin with **8 read-only MCP queries** and **automatic lifecycle hooks** (`SessionStart`, `PreToolUse`, `PostToolUse`, `FileChanged`, `SessionEnd`).
 
 ### What happens on a real monorepo (`grafana/grafana`)
 
@@ -58,11 +58,11 @@ Supports **TypeScript, JavaScript, Rust, Python, and Go** (plus `sqlx::query_fil
 ## 2. `r/rust`
 
 - **Best Media:** `marketing/assets/images/04-ecosystem-architecture.png`
-- **Title:** `ast-codemap v0.5.7: Building a fast polyglot AST, LSP diagnostics, and git co-change graph in pure Rust (#![forbid(unsafe_code)])`
+- **Title:** `ast-codemap v0.6.0: Building a fast polyglot AST, LSP diagnostics, and git co-change graph in pure Rust (#![forbid(unsafe_code)])`
 - **Body:**
 
 ```markdown
-I just tagged **v0.5.7** of [`ast-codemap`](https://github.com/jmclaughlin724/ast-codemap) ([crates.io](https://crates.io/crates/ast-codemap)), a local CLI (`codemap`), MCP server (`rmcp`), diagnostics LSP (`codemap lsp`), and agent hook engine that indexes TypeScript, JavaScript, Rust, Python, and Go repositories (plus `CODEOWNERS` and git co-changes for every tracked file) into a single local SQLite WAL database (`index-v*.sqlite3`) so AI coding agents stop burning tokens on blind `Glob`/`Grep` loops.
+Here’s what changed in **v0.6.0** of [`ast-codemap`](https://github.com/jmclaughlin724/ast-codemap) ([crates.io](https://crates.io/crates/ast-codemap)), a local CLI (`codemap`), MCP server (`rmcp`), diagnostics LSP (`codemap lsp`), and agent hook engine that indexes TypeScript, JavaScript, Rust, Python, and Go repositories (plus `CODEOWNERS` and git co-changes for every tracked file) into a single local SQLite WAL database (`index-v*.sqlite3`) so AI coding agents stop burning tokens on blind `Glob`/`Grep` loops.
 
 I wanted to share the Rust architecture and a few fun crate/systems details from building it:
 
@@ -83,7 +83,7 @@ The [engine microbenchmarks](https://jmclaughlin724.github.io/ast-codemap/benchm
 | Benchmark                                 | What it measures                                           |
 | ----------------------------------------- | ---------------------------------------------------------- |
 | `index/first_sync` (cold)                 | Full parallel index into SQLite WAL                        |
-| `index/resync_unchanged`                  | `mtime` stat check of an unchanged work tree               |
+| `index/resync_unchanged`                  | Unchanged work tree before content verification            |
 | `graph/load_and_pagerank`                 | Weighted PageRank across the import graph                  |
 | `hooks/pre_edit_repeat`                   | Subprocess fast-path                                       |
 | `hooks/post_edit_unchanged`               | Incremental broken-import + `.codemap.toml` boundary check |
@@ -132,7 +132,7 @@ The agent table lists the Hermes version, its model, and every figure: https://j
 
 The payload table lists the bytes and tokens of each call: https://jmclaughlin724.github.io/ast-codemap/benchmarks#1-single-call-payload-footprint-bytes--bpe-tokens
 
-Ships natively as a unified Hermes v2 plugin for Hermes (`hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap --ref "$(git ls-remote https://github.com/jmclaughlin724/ast-codemap refs/tags/v0.5.7 | cut -f1)" && hermes plugins enable ast-codemap`), plus standard stdio MCP (`codemap mcp`) for any local agent harness.
+Ships natively as a unified Hermes v2 plugin for Hermes (`hermes plugins install jmclaughlin724/ast-codemap/hermes/ast-codemap --ref "$(git ls-remote https://github.com/jmclaughlin724/ast-codemap refs/tags/v0.6.0 | cut -f1)" && hermes plugins enable ast-codemap`), plus standard stdio MCP (`codemap mcp`) for any local agent harness.
 
 Repo & reproducible benchmarks: https://github.com/jmclaughlin724/ast-codemap · https://jmclaughlin724.github.io/ast-codemap/benchmarks
 ```

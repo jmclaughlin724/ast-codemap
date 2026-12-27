@@ -18,7 +18,9 @@ Build with `cargo build --release --locked`, then start Claude Code with [`--plu
 CODEMAP_BIN="$PWD/target/release/codemap" claude --plugin-dir "$PWD/claude/ast-codemap"
 ```
 
-Run `/reload-plugins` after editing plugin files. Start a new session after rebuilding the binary.
+Run `claude plugin validate --strict ./claude/ast-codemap`, then check `claude --plugin-dir "$PWD/claude/ast-codemap" plugin list --json` for the enabled `ast-codemap@inline` entry pointing at the working tree. An installed marketplace copy can appear alongside it. In the new session, check `/mcp`, invoke `/ast-codemap:ast-codemap`, and run `impact` on a directory containing an imported file, then on the same directory plus a missing path. Require the known dependent in both results and `selection_complete` to change from `true` to `false` with the missing path in `changed_not_indexed`. A version match or a connected server alone is insufficient.
+
+For a separate local Inspector probe of the launcher, pass `-e "CODEMAP_BIN=$PWD/target/release/codemap"` to `mcp-inspector --cli` explicitly. Inspector does not forward arbitrary shell variables to stdio servers. This is a development check, never proof of an installed upgrade. Run `/reload-plugins` after editing plugin files. Start a new session after rebuilding the binary.
 
 ## Required verification
 

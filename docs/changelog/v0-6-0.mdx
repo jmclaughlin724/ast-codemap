@@ -1,9 +1,8 @@
 ---
 title: 0.6.0
-description: Install the Claude Code and Codex plugins from the latest published release, and verify where the release archives were built.
+description: Check directory impact, rebuild the index without losing pending findings, and migrate Rust imports to their new modules.
 type: changelog
-date: "2026-12-24T00:00:00Z"
-draft: true
+date: "2026-12-27T00:00:00Z"
 changelog:
   version: 0.6.0
   category: Breaking changes
@@ -17,7 +16,7 @@ The Antigravity and Hermes instructions now install a release too.
 
 Pre-edit checks distinguish tracked Git removals from filesystem deletions. They evaluate directory moves with their updated callers and reject uncertain conditional rewrites instead of assuming a fallback always runs.
 
-Release smoke tests use MCP Inspector against the unpacked executable. Documentation deployment and install pin updates receive the published tag and commit.
+Installer checks now pass the verified plugin data directory to MCP Inspector and check dependency counts and incomplete selections through the installed launcher. Release smoke tests use MCP Inspector against the unpacked executable. Documentation deployment and install pin updates receive the published tag and commit.
 
 `codemap/alias` now recognizes external JSX composition in exported components, including shadcn/ui wrappers. It checks the resolved binding and returned JSX rather than package or alias names. An unused tag or a shadowed import does not qualify.
 
@@ -25,6 +24,13 @@ Indexing validates inherited and local ignore rules and hashes source contents e
 
 `codemap index --full` publishes the graph and Git history together. A failed publication retains both previous results. A successful rebuild reconciles pending hook findings without clearing delivery receipts or sessions.
 
-Rust library consumers must update imports: source records and `ImportKind` moved to `codemap::facts`, `Extractors` to `codemap::lang`, and scan types to `codemap::inventory::discovery`. Use `inventory::rebuild` instead of resetting a live store. Edit analysis is internal; use `codemap check` or MCP `check_edits` for diagnostics.
+## Migrating Rust callers from 0.5.x
+
+- Import source records such as `Symbol` from `codemap::facts` instead of `codemap::inventory`. `ImportKind` also moved there from `codemap::store`.
+- Import `Extractors` from `codemap::lang` and `scan`, `Scan`, `Manifest`, `ManifestKind` and `ConfigFile` from `codemap::inventory::discovery`.
+- Replace `inventory::reset(&mut store)` followed by a sync with `inventory::rebuild(&repo, &mut store, &extractors)`. It returns both the sync report and the history report. Keep using `inventory::sync` for incremental updates.
+- Cached workspace queries and edit analysis are now internal. Use `codemap project` for workspace metadata, `codemap check` or MCP `check_edits` for edit diagnostics, and `codemap diagnostics` for the full repository report.
+
+## Verifying release archives
 
 Release archives now carry build provenance. To check one, run `gh attestation verify <archive> --repo jmclaughlin724/ast-codemap`.
