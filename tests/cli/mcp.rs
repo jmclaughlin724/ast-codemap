@@ -1013,12 +1013,60 @@ fn proposals_reject_missing_content_aliases_and_collisions() -> Result<()> {
         r#"[{"path":"a.ts","content":null},{"path":"./a.ts","content":""}]"#,
         r#"[{"path":"a.ts","content":""},{"path":"a.ts","content":""}]"#,
         r#"[{"path":"new.ts","content":""},{"path":"new.ts/file.ts","content":""}]"#,
+        r#"[{"path":"new.ts","content":""},{"path":"NEW.ts","content":""}]"#,
+        r#"[{"path":"dir/thing.ts","content":""},{"path":"dir/THING.ts","content":""}]"#,
+        r#"[{"path":"temp","content":""},{"path":"TEMP/in.ts","content":""}]"#,
+        r#"[{"path":"TEMP/in.ts","content":""},{"path":"temp","content":""}]"#,
+        r#"[{"path":"dir/a.ts","content":""},{"path":"DIR/b.ts","content":""}]"#,
+        r#"[{"path":"caf\u00e9.ts","content":""},{"path":"cafe\u0301.ts","content":""}]"#,
+        r#"[{"path":"a.ts/child.ts","content":""}]"#,
         r#"[{"path":"a.ts","content":"","delete":true}]"#,
         r#"[{"path":"a.ts","content":null}"#,
     ] {
         let out = f.codemap(&["check", "--stdin-json", "--json"], bad)?;
         if out.status.code() != Some(1) || !out.stdout.is_empty() || out.stderr.is_empty() {
             bail!("invalid overlay produced a verdict: {bad} {out:?}");
+        }
+    }
+    let valid_pair = r#"[{"path":"new.ts","content":"export const newVal = 1;"},{"path":"newer.ts","content":"export const newerVal = 2;"}]"#;
+    let valid_cli = f.codemap(&["check", "--stdin-json", "--json"], valid_pair)?;
+    if !valid_cli.status.success() {
+        bail!("distinct new files should be accepted: {valid_cli:?}");
+    }
+    for (overlay, expected_err) in [
+        (
+            r#"[{"path":"a.ts","content":null},{"path":"./a.ts","content":""}]"#,
+            "duplicate proposed path",
+        ),
+        (
+            r#"[{"path":"new.ts","content":""},{"path":"NEW.ts","content":""}]"#,
+            "duplicate proposed path",
+        ),
+        (
+            r#"[{"path":"dir/thing.ts","content":""},{"path":"dir/THING.ts","content":""}]"#,
+            "duplicate proposed path",
+        ),
+        (
+            r#"[{"path":"temp","content":""},{"path":"TEMP/in.ts","content":""}]"#,
+            "collides with parent",
+        ),
+    ] {
+        let mut args = JsonObject::new();
+        args.insert("proposed_files".into(), serde_json::from_str(overlay)?);
+        let responses = mcp_exchange(
+            &f,
+            &[
+                mcp_init_request(1, "collision"),
+                mcp_initialized_notification(),
+                mcp_call_tool_request(2, "check_edits", args),
+            ],
+        )?;
+        let error = mcp_call_result(&responses[1])?;
+        if error.is_error != Some(true)
+            || !first_text_content(error)?.contains(expected_err)
+            || std::fs::read_to_string(f.root()?.join("a.ts"))? != "export const a = 1;"
+        {
+            bail!("collision not rejected for {overlay}: {error:?}");
         }
     }
     let mixed = f.codemap(
@@ -1029,24 +1077,6 @@ fn proposals_reject_missing_content_aliases_and_collisions() -> Result<()> {
         || !String::from_utf8_lossy(&mixed.stderr).contains("working-tree paths")
     {
         bail!("mixed checks ignored input: {mixed:?}");
-    }
-    let overlay = r#"[{"path":"a.ts","content":null},{"path":"./a.ts","content":""}]"#;
-    let mut args = JsonObject::new();
-    args.insert("proposed_files".into(), serde_json::from_str(overlay)?);
-    let responses = mcp_exchange(
-        &f,
-        &[
-            mcp_init_request(1, "collision"),
-            mcp_initialized_notification(),
-            mcp_call_tool_request(2, "check_edits", args),
-        ],
-    )?;
-    let error = mcp_call_result(&responses[1])?;
-    if error.is_error != Some(true)
-        || !first_text_content(error)?.contains("duplicate proposed path")
-        || std::fs::read_to_string(f.root()?.join("a.ts"))? != "export const a = 1;"
-    {
-        bail!("collision not rejected: {error:?}");
     }
     Ok(())
 }

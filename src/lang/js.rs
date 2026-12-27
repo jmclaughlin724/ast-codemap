@@ -24,13 +24,13 @@ use oxc::{
     isolated_declarations::{IsolatedDeclarations, IsolatedDeclarationsOptions},
     parser::Parser,
     semantic::{Semantic, SemanticBuilder},
-    span::{GetSpan, SourceType},
+    span::{GetSpan, SourceType, Span},
     syntax::{
         module_record::{
             ExportExportName, ExportImportName, ExportLocalName, ImportEntry, ImportImportName,
             ModuleRecord,
         },
-        operator::LogicalOperator,
+        operator::{LogicalOperator, UnaryOperator},
         symbol::{SymbolFlags, SymbolId},
     },
 };
@@ -47,7 +47,7 @@ use crate::{
         BodySyntax, Extracted, Forwarder, Import, Indirection, IndirectionKind, Lines, ParseError,
         Symbol, SymbolKind,
     },
-    repo::{join_rel, rel_string},
+    repo::{FsCapabilities, fs_capabilities, fs_key_path, join_rel, rel_string},
 };
 
 pub struct Resolvers<Fs = FileSystemOs> {
@@ -84,34 +84,48 @@ impl<Fs: FileSystem + 'static> Resolvers<Fs> {
 
 #[derive(Default)]
 pub struct OverlayFs {
-    root: PathBuf,
-    files: HashMap<PathBuf, Vec<u8>>,
-    directories: HashSet<PathBuf>,
+    root_key: PathBuf,
+    caps: FsCapabilities,
+    files: HashMap<PathBuf, (PathBuf, Vec<u8>)>,
+    directories: HashMap<PathBuf, PathBuf>,
     removed: HashSet<PathBuf>,
 }
 
 impl OverlayFs {
     pub fn with_files(root: &Path, proposed: &[(PathBuf, Vec<u8>)], removed: &[PathBuf]) -> Self {
-        let files: HashMap<PathBuf, Vec<u8>> = proposed.iter().cloned().collect();
-        let mut removed: HashSet<PathBuf> = removed.iter().cloned().collect();
-        for path in files.keys() {
-            removed.remove(path);
+        let caps = fs_capabilities(root).unwrap_or_default();
+        let root_key = fs_key_path(root, caps);
+        let mut files: HashMap<PathBuf, (PathBuf, Vec<u8>)> =
+            HashMap::with_capacity(proposed.len());
+        for (path, bytes) in proposed {
+            files.insert(fs_key_path(path, caps), (path.clone(), bytes.clone()));
         }
-        let mut directories = HashSet::new();
-        for path in files.keys() {
+        let mut removed_keys: HashSet<PathBuf> =
+            removed.iter().map(|path| fs_key_path(path, caps)).collect();
+        for key in files.keys() {
+            removed_keys.remove(key);
+        }
+        let mut directories = HashMap::new();
+        for (path, _) in files.values() {
             for ancestor in path.ancestors().skip(1) {
-                if !ancestor.starts_with(root) {
+                let anc_key = fs_key_path(ancestor, caps);
+                if !anc_key.starts_with(&root_key) {
                     break;
                 }
-                directories.insert(ancestor.to_path_buf());
+                directories.insert(anc_key, ancestor.to_path_buf());
             }
         }
         OverlayFs {
-            root: root.to_path_buf(),
+            root_key,
+            caps,
             files,
             directories,
-            removed,
+            removed: removed_keys,
         }
+    }
+
+    fn key(&self, path: &Path) -> PathBuf {
+        fs_key_path(path, self.caps)
     }
 
     fn not_found(path: &Path) -> io::Error {
@@ -122,13 +136,14 @@ impl OverlayFs {
     }
 
     fn overlay_metadata(&self, path: &Path) -> io::Result<Option<FileMetadata>> {
-        if self.removed.contains(path) {
+        let key = self.key(path);
+        if self.removed.contains(&key) {
             return Err(Self::not_found(path));
         }
-        if self.files.contains_key(path) {
+        if self.files.contains_key(&key) {
             return Ok(Some(FileMetadata::new(true, false, false)));
         }
-        if self.directories.contains(path) {
+        if self.directories.contains_key(&key) {
             return Ok(Some(FileMetadata::new(false, true, false)));
         }
         Ok(None)
@@ -141,10 +156,11 @@ impl FileSystem for OverlayFs {
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        if self.removed.contains(path) {
+        let key = self.key(path);
+        if self.removed.contains(&key) {
             return Err(Self::not_found(path));
         }
-        if let Some(bytes) = self.files.get(path) {
+        if let Some((_, bytes)) = self.files.get(&key) {
             return Ok(bytes.clone());
         }
         FileSystemOs.read(path)
@@ -169,19 +185,24 @@ impl FileSystem for OverlayFs {
     }
 
     fn read_link(&self, path: &Path) -> Result<PathBuf, ResolveError> {
-        if self.files.contains_key(path) || self.removed.contains(path) {
+        let key = self.key(path);
+        if self.files.contains_key(&key) || self.removed.contains(&key) {
             return Err(ResolveError::PathNotSupported(path.to_path_buf()));
         }
         FileSystemOs.read_link(path)
     }
 
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
-        if path.starts_with(&self.root)
-            && (self.files.contains_key(path) || self.directories.contains(path))
-        {
-            return Ok(path.to_path_buf());
+        let key = self.key(path);
+        if key.starts_with(&self.root_key) {
+            if let Some((actual, _)) = self.files.get(&key) {
+                return Ok(actual.clone());
+            }
+            if let Some(actual) = self.directories.get(&key) {
+                return Ok(actual.clone());
+            }
         }
-        if self.removed.contains(path) {
+        if self.removed.contains(&key) {
             return Err(Self::not_found(path));
         }
         FileSystemOs::canonicalize(path)
@@ -1984,7 +2005,7 @@ fn commonjs_reexports(
 
 fn forwards_jsx_parameter(
     element: &JSXElement<'_>,
-    function: AstKind<'_>,
+    params: &FormalParameters<'_>,
     semantic: &Semantic<'_>,
     same_name: bool,
 ) -> bool {
@@ -1996,11 +2017,6 @@ fn forwards_jsx_parameter(
     if !same_name && named_props == 0 {
         return false;
     }
-    let params = match function {
-        AstKind::Function(f) => &f.params,
-        AstKind::ArrowFunctionExpression(f) => &f.params,
-        _ => return false,
-    };
     let bindings: HashSet<_> = params
         .items
         .iter()
@@ -2039,74 +2055,686 @@ fn forwards_jsx_parameter(
     })
 }
 
-fn returned_jsx_owner<'a>(
-    element: &JSXElement<'a>,
-    mut parents: impl Iterator<Item = AstKind<'a>>,
-) -> Option<(SymbolId, AstKind<'a>, bool)> {
-    let mut compound = matches!(element.opening_element.name, JSXElementName::MemberExpression(_))
-        || element.children.iter().any(|child| matches!(child, JSXChild::Element(nested) if nested.opening_element.name.get_identifier().is_some()));
-    let function = loop {
-        match parents.next()? {
-            AstKind::JSXElement(parent) => {
-                compound |= parent.opening_element.name.get_identifier().is_some();
-            }
-            AstKind::JSXFragment(_)
-            | AstKind::JSXExpressionContainer(_)
-            | AstKind::ParenthesizedExpression(_)
-            | AstKind::TSSatisfiesExpression(_) => {}
-            AstKind::ConditionalExpression(expr)
-                if !expr.test.span().contains_inclusive(element.span) => {}
-            AstKind::LogicalExpression(expr)
-                if expr.operator != LogicalOperator::And
-                    || expr.right.span().contains_inclusive(element.span) => {}
-            AstKind::SequenceExpression(expr)
-                if expr
-                    .expressions
-                    .last()?
-                    .span()
-                    .contains_inclusive(element.span) => {}
-            AstKind::ReturnStatement(_) => {
-                break parents.find(|node| {
-                    matches!(
-                        node,
-                        AstKind::Function(_) | AstKind::ArrowFunctionExpression(_)
-                    )
-                })?;
-            }
-            arrow @ AstKind::ArrowFunctionExpression(_) => break arrow,
-            _ => return None,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConstVal {
+    Truthy,
+    FalsyDefined,
+    Nullish,
+    Unknown,
+}
+
+impl ConstVal {
+    fn to_bool(self) -> Option<bool> {
+        match self {
+            ConstVal::Truthy => Some(true),
+            ConstVal::FalsyDefined | ConstVal::Nullish => Some(false),
+            ConstVal::Unknown => None,
         }
-    };
-    let owner = match parents.find(|p| {
-        !matches!(
-            p,
-            AstKind::ParenthesizedExpression(_) | AstKind::TSSatisfiesExpression(_)
-        )
-    }) {
-        Some(AstKind::VariableDeclarator(decl)) => {
-            let BindingPattern::BindingIdentifier(id) = &decl.id else {
-                return None;
+    }
+
+    fn is_nullish(self) -> Option<bool> {
+        match self {
+            ConstVal::Nullish => Some(true),
+            ConstVal::Truthy | ConstVal::FalsyDefined => Some(false),
+            ConstVal::Unknown => None,
+        }
+    }
+}
+
+fn eval_const_val(expr: &Expression<'_>, semantic: &Semantic<'_>, depth: u8) -> ConstVal {
+    if depth > 8 {
+        return ConstVal::Unknown;
+    }
+    match expr.get_inner_expression() {
+        Expression::BooleanLiteral(b) => {
+            if b.value {
+                ConstVal::Truthy
+            } else {
+                ConstVal::FalsyDefined
+            }
+        }
+        Expression::NullLiteral(_) => ConstVal::Nullish,
+        Expression::NumericLiteral(n) => {
+            if n.value == 0.0 || n.value.is_nan() {
+                ConstVal::FalsyDefined
+            } else {
+                ConstVal::Truthy
+            }
+        }
+        Expression::BigIntLiteral(b) => {
+            if b.is_zero() {
+                ConstVal::FalsyDefined
+            } else {
+                ConstVal::Truthy
+            }
+        }
+        Expression::StringLiteral(s) => {
+            if s.value.is_empty() {
+                ConstVal::FalsyDefined
+            } else {
+                ConstVal::Truthy
+            }
+        }
+        Expression::TemplateLiteral(t) => {
+            if t.quasis
+                .iter()
+                .any(|q| q.value.cooked.as_ref().is_some_and(|s| !s.is_empty()))
+            {
+                ConstVal::Truthy
+            } else if t.expressions.is_empty() {
+                ConstVal::FalsyDefined
+            } else {
+                ConstVal::Unknown
+            }
+        }
+        Expression::ObjectExpression(_)
+        | Expression::ArrayExpression(_)
+        | Expression::ArrowFunctionExpression(_)
+        | Expression::FunctionExpression(_)
+        | Expression::ClassExpression(_)
+        | Expression::RegExpLiteral(_)
+        | Expression::JSXElement(_)
+        | Expression::JSXFragment(_) => ConstVal::Truthy,
+        Expression::Identifier(id) => {
+            let sym = id
+                .reference_id
+                .get()
+                .and_then(|r| semantic.scoping().get_reference(r).symbol_id());
+            match sym {
+                None => match id.name.as_str() {
+                    "undefined" => ConstVal::Nullish,
+                    "NaN" => ConstVal::FalsyDefined,
+                    "Infinity" => ConstVal::Truthy,
+                    _ => ConstVal::Unknown,
+                },
+                Some(sym) if semantic.scoping().symbol_flags(sym).is_const_variable() => {
+                    if let AstKind::VariableDeclarator(decl) = semantic
+                        .nodes()
+                        .kind(semantic.scoping().symbol_declaration(sym))
+                        && let Some(init) = &decl.init
+                    {
+                        eval_const_val(init, semantic, depth + 1)
+                    } else {
+                        ConstVal::Unknown
+                    }
+                }
+                Some(_) => ConstVal::Unknown,
+            }
+        }
+        Expression::UnaryExpression(u) => match u.operator {
+            UnaryOperator::LogicalNot => {
+                match eval_const_val(&u.argument, semantic, depth + 1).to_bool() {
+                    Some(true) => ConstVal::FalsyDefined,
+                    Some(false) => ConstVal::Truthy,
+                    None => ConstVal::Unknown,
+                }
+            }
+            UnaryOperator::Void => ConstVal::Nullish,
+            UnaryOperator::Typeof => ConstVal::Truthy,
+            UnaryOperator::UnaryPlus | UnaryOperator::UnaryNegation => {
+                if let Expression::NumericLiteral(n) = u.argument.get_inner_expression() {
+                    if n.value == 0.0 || n.value.is_nan() {
+                        ConstVal::FalsyDefined
+                    } else {
+                        ConstVal::Truthy
+                    }
+                } else {
+                    ConstVal::Unknown
+                }
+            }
+            _ => ConstVal::Unknown,
+        },
+        Expression::LogicalExpression(l) => match l.operator {
+            LogicalOperator::And => match eval_const_val(&l.left, semantic, depth + 1) {
+                v @ (ConstVal::FalsyDefined | ConstVal::Nullish) => v,
+                ConstVal::Truthy => eval_const_val(&l.right, semantic, depth + 1),
+                ConstVal::Unknown => ConstVal::Unknown,
+            },
+            LogicalOperator::Or => match eval_const_val(&l.left, semantic, depth + 1) {
+                ConstVal::Truthy => ConstVal::Truthy,
+                ConstVal::FalsyDefined | ConstVal::Nullish => {
+                    eval_const_val(&l.right, semantic, depth + 1)
+                }
+                ConstVal::Unknown => ConstVal::Unknown,
+            },
+            LogicalOperator::Coalesce => match eval_const_val(&l.left, semantic, depth + 1) {
+                v @ (ConstVal::Truthy | ConstVal::FalsyDefined) => v,
+                ConstVal::Nullish => eval_const_val(&l.right, semantic, depth + 1),
+                ConstVal::Unknown => ConstVal::Unknown,
+            },
+        },
+        Expression::ConditionalExpression(c) => {
+            match eval_const_val(&c.test, semantic, depth + 1).to_bool() {
+                Some(true) => eval_const_val(&c.consequent, semantic, depth + 1),
+                Some(false) => eval_const_val(&c.alternate, semantic, depth + 1),
+                None => {
+                    let a = eval_const_val(&c.consequent, semantic, depth + 1);
+                    let b = eval_const_val(&c.alternate, semantic, depth + 1);
+                    if a == b { a } else { ConstVal::Unknown }
+                }
+            }
+        }
+        Expression::SequenceExpression(s) => {
+            s.expressions.last().map_or(ConstVal::Nullish, |last| {
+                eval_const_val(last, semantic, depth + 1)
+            })
+        }
+        _ => ConstVal::Unknown,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ReachableJsx<'a> {
+    owner: SymbolId,
+    params: &'a FormalParameters<'a>,
+    compound: bool,
+}
+
+#[derive(Default)]
+struct StmtFlow {
+    fallthrough: bool,
+    breaks: HashSet<Option<String>>,
+    continues: HashSet<Option<String>>,
+}
+
+impl StmtFlow {
+    fn normal() -> Self {
+        Self {
+            fallthrough: true,
+            breaks: HashSet::new(),
+            continues: HashSet::new(),
+        }
+    }
+
+    fn merge(&mut self, other: Self) {
+        self.fallthrough |= other.fallthrough;
+        self.breaks.extend(other.breaks);
+        self.continues.extend(other.continues);
+    }
+}
+
+fn unwrap_jsx_return_expr<'a>(mut expr: &'a Expression<'a>) -> &'a Expression<'a> {
+    loop {
+        match expr {
+            Expression::ParenthesizedExpression(p) => expr = &p.expression,
+            Expression::TSSatisfiesExpression(s) => expr = &s.expression,
+            _ => return expr,
+        }
+    }
+}
+
+fn collect_jsx_children<'a>(
+    children: &'a [JSXChild<'a>],
+    compound: bool,
+    owner: SymbolId,
+    params: &'a FormalParameters<'a>,
+    semantic: &Semantic<'a>,
+    out: &mut HashMap<Span, ReachableJsx<'a>>,
+) {
+    for child in children {
+        match child {
+            JSXChild::Element(nested) => {
+                collect_jsx_element(nested, compound, owner, params, semantic, out);
+            }
+            JSXChild::Fragment(frag) => {
+                collect_jsx_children(&frag.children, compound, owner, params, semantic, out);
+            }
+            JSXChild::ExpressionContainer(ec) => {
+                if let Some(inner) = ec.expression.as_expression() {
+                    collect_value_jsx(inner, compound, owner, params, semantic, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn collect_jsx_element<'a>(
+    el: &'a JSXElement<'a>,
+    compound: bool,
+    owner: SymbolId,
+    params: &'a FormalParameters<'a>,
+    semantic: &Semantic<'a>,
+    out: &mut HashMap<Span, ReachableJsx<'a>>,
+) {
+    let el_compound = compound
+        || matches!(el.opening_element.name, JSXElementName::MemberExpression(_))
+        || el.children.iter().any(|child| {
+            matches!(
+                child,
+                JSXChild::Element(nested) if nested.opening_element.name.get_identifier().is_some()
+            )
+        });
+    out.entry(el.span)
+        .and_modify(|existing| existing.compound |= el_compound)
+        .or_insert(ReachableJsx {
+            owner,
+            params,
+            compound: el_compound,
+        });
+    let child_compound = compound || el.opening_element.name.get_identifier().is_some();
+    collect_jsx_children(&el.children, child_compound, owner, params, semantic, out);
+}
+
+fn collect_value_jsx<'a>(
+    expr: &'a Expression<'a>,
+    compound: bool,
+    owner: SymbolId,
+    params: &'a FormalParameters<'a>,
+    semantic: &Semantic<'a>,
+    out: &mut HashMap<Span, ReachableJsx<'a>>,
+) {
+    match unwrap_jsx_return_expr(expr) {
+        Expression::JSXElement(el) => {
+            collect_jsx_element(el, compound, owner, params, semantic, out);
+        }
+        Expression::JSXFragment(frag) => {
+            collect_jsx_children(&frag.children, compound, owner, params, semantic, out);
+        }
+        Expression::ConditionalExpression(c) => {
+            match eval_const_val(&c.test, semantic, 0).to_bool() {
+                Some(true) => {
+                    collect_value_jsx(&c.consequent, compound, owner, params, semantic, out);
+                }
+                Some(false) => {
+                    collect_value_jsx(&c.alternate, compound, owner, params, semantic, out);
+                }
+                None => {
+                    collect_value_jsx(&c.consequent, compound, owner, params, semantic, out);
+                    collect_value_jsx(&c.alternate, compound, owner, params, semantic, out);
+                }
+            }
+        }
+        Expression::LogicalExpression(l) => match l.operator {
+            LogicalOperator::And => {
+                if eval_const_val(&l.left, semantic, 0).to_bool() != Some(false) {
+                    collect_value_jsx(&l.right, compound, owner, params, semantic, out);
+                }
+            }
+            LogicalOperator::Or => {
+                collect_value_jsx(&l.left, compound, owner, params, semantic, out);
+                if eval_const_val(&l.left, semantic, 0).to_bool() != Some(true) {
+                    collect_value_jsx(&l.right, compound, owner, params, semantic, out);
+                }
+            }
+            LogicalOperator::Coalesce => {
+                collect_value_jsx(&l.left, compound, owner, params, semantic, out);
+                if eval_const_val(&l.left, semantic, 0).is_nullish() != Some(false) {
+                    collect_value_jsx(&l.right, compound, owner, params, semantic, out);
+                }
+            }
+        },
+        Expression::SequenceExpression(seq) => {
+            if let Some(last) = seq.expressions.last() {
+                collect_value_jsx(last, compound, owner, params, semantic, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn merge_reachable_jsx<'a>(
+    dst: &mut HashMap<Span, ReachableJsx<'a>>,
+    src: HashMap<Span, ReachableJsx<'a>>,
+) {
+    for (span, item) in src {
+        dst.entry(span)
+            .and_modify(|existing| existing.compound |= item.compound)
+            .or_insert(item);
+    }
+}
+
+fn static_switch_key(expr: &Expression<'_>) -> Option<String> {
+    match expr.get_inner_expression() {
+        Expression::StringLiteral(s) => s.value.as_str().map(|v| format!("s:{v}")),
+        Expression::NumericLiteral(n) if !n.value.is_nan() => Some(format!("n:{}", n.value)),
+        Expression::BooleanLiteral(b) => Some(format!("b:{}", b.value)),
+        Expression::NullLiteral(_) => Some("null".to_owned()),
+        _ => None,
+    }
+}
+
+fn walk_stmt_for_returns<'a>(
+    stmt: &'a Statement<'a>,
+    owner: SymbolId,
+    params: &'a FormalParameters<'a>,
+    semantic: &Semantic<'a>,
+    out: &mut HashMap<Span, ReachableJsx<'a>>,
+) -> StmtFlow {
+    match stmt {
+        Statement::ReturnStatement(ret) => {
+            if let Some(arg) = &ret.argument {
+                collect_value_jsx(arg, false, owner, params, semantic, out);
+            }
+            StmtFlow::default()
+        }
+        Statement::ThrowStatement(_) => StmtFlow::default(),
+        Statement::BreakStatement(b) => {
+            let mut flow = StmtFlow::default();
+            flow.breaks
+                .insert(b.label.as_ref().map(|l| l.name.to_string()));
+            flow
+        }
+        Statement::ContinueStatement(c) => {
+            let mut flow = StmtFlow::default();
+            flow.continues
+                .insert(c.label.as_ref().map(|l| l.name.to_string()));
+            flow
+        }
+        Statement::BlockStatement(blk) => {
+            walk_stmts_for_returns(&blk.body, owner, params, semantic, out)
+        }
+        Statement::IfStatement(ifs) => match eval_const_val(&ifs.test, semantic, 0).to_bool() {
+            Some(true) => walk_stmt_for_returns(&ifs.consequent, owner, params, semantic, out),
+            Some(false) => match &ifs.alternate {
+                Some(alt) => walk_stmt_for_returns(alt, owner, params, semantic, out),
+                None => StmtFlow::normal(),
+            },
+            None => {
+                let mut flow = walk_stmt_for_returns(&ifs.consequent, owner, params, semantic, out);
+                let alt_flow = match &ifs.alternate {
+                    Some(alt) => walk_stmt_for_returns(alt, owner, params, semantic, out),
+                    None => StmtFlow::normal(),
+                };
+                flow.merge(alt_flow);
+                flow
+            }
+        },
+        Statement::WhileStatement(w) => match eval_const_val(&w.test, semantic, 0).to_bool() {
+            Some(false) => StmtFlow::normal(),
+            Some(true) => {
+                let mut body = walk_stmt_for_returns(&w.body, owner, params, semantic, out);
+                let has_break = body.breaks.remove(&None);
+                body.continues.remove(&None);
+                body.fallthrough = has_break;
+                body
+            }
+            None => {
+                let mut body = walk_stmt_for_returns(&w.body, owner, params, semantic, out);
+                body.breaks.remove(&None);
+                body.continues.remove(&None);
+                body.fallthrough = true;
+                body
+            }
+        },
+        Statement::ForStatement(f) => {
+            let test_bool = f
+                .test
+                .as_ref()
+                .map_or(Some(true), |t| eval_const_val(t, semantic, 0).to_bool());
+            match test_bool {
+                Some(false) => StmtFlow::normal(),
+                Some(true) => {
+                    let mut body = walk_stmt_for_returns(&f.body, owner, params, semantic, out);
+                    let has_break = body.breaks.remove(&None);
+                    body.continues.remove(&None);
+                    body.fallthrough = has_break;
+                    body
+                }
+                None => {
+                    let mut body = walk_stmt_for_returns(&f.body, owner, params, semantic, out);
+                    body.breaks.remove(&None);
+                    body.continues.remove(&None);
+                    body.fallthrough = true;
+                    body
+                }
+            }
+        }
+        Statement::DoWhileStatement(d) => {
+            let mut body = walk_stmt_for_returns(&d.body, owner, params, semantic, out);
+            let can_repeat = body.fallthrough || body.continues.remove(&None);
+            let has_break = body.breaks.remove(&None);
+            if can_repeat && eval_const_val(&d.test, semantic, 0).to_bool() == Some(true) {
+                body.fallthrough = has_break;
+            } else {
+                body.fallthrough = body.fallthrough || has_break;
+            }
+            body
+        }
+        Statement::ForInStatement(fi) => {
+            let mut body = walk_stmt_for_returns(&fi.body, owner, params, semantic, out);
+            body.breaks.remove(&None);
+            body.continues.remove(&None);
+            body.fallthrough = true;
+            body
+        }
+        Statement::ForOfStatement(fo) => {
+            let mut body = walk_stmt_for_returns(&fo.body, owner, params, semantic, out);
+            body.breaks.remove(&None);
+            body.continues.remove(&None);
+            body.fallthrough = true;
+            body
+        }
+        Statement::SwitchStatement(sw) => {
+            let disc = static_switch_key(&sw.discriminant);
+            let exact_match_idx = disc.as_ref().and_then(|key| {
+                let mut default_idx = None;
+                let mut all_static = true;
+                for (idx, case) in sw.cases.iter().enumerate() {
+                    match &case.test {
+                        Some(test) => match static_switch_key(test) {
+                            Some(k) if &k == key => return Some(idx),
+                            Some(_) => {}
+                            None => all_static = false,
+                        },
+                        None => default_idx = Some(idx),
+                    }
+                }
+                if all_static { default_idx } else { None }
+            });
+            let mut combined = StmtFlow::default();
+            if let Some(start) = exact_match_idx {
+                let mut active = true;
+                for case in &sw.cases[start..] {
+                    if !active {
+                        break;
+                    }
+                    let mut cf =
+                        walk_stmts_for_returns(&case.consequent, owner, params, semantic, out);
+                    let broke = cf.breaks.remove(&None);
+                    combined.breaks.extend(cf.breaks);
+                    combined.continues.extend(cf.continues);
+                    if broke {
+                        combined.fallthrough = true;
+                    }
+                    active = cf.fallthrough;
+                }
+                if active {
+                    combined.fallthrough = true;
+                }
+            } else {
+                let has_default = sw.cases.iter().any(|c| c.test.is_none());
+                if !has_default {
+                    combined.fallthrough = true;
+                }
+                let mut fall = false;
+                for case in &sw.cases {
+                    let mut cf =
+                        walk_stmts_for_returns(&case.consequent, owner, params, semantic, out);
+                    let broke = cf.breaks.remove(&None);
+                    combined.breaks.extend(cf.breaks);
+                    combined.continues.extend(cf.continues);
+                    if broke {
+                        combined.fallthrough = true;
+                    }
+                    fall = cf.fallthrough;
+                }
+                if fall {
+                    combined.fallthrough = true;
+                }
+            }
+            combined
+        }
+        Statement::LabeledStatement(lbl) => {
+            let name = lbl.label.name.to_string();
+            let mut body = walk_stmt_for_returns(&lbl.body, owner, params, semantic, out);
+            if body.breaks.remove(&Some(name.clone())) {
+                body.fallthrough = true;
+            }
+            body.continues.remove(&Some(name));
+            body
+        }
+        Statement::TryStatement(tr) => {
+            let mut try_hits = HashMap::new();
+            let mut f_try =
+                walk_stmts_for_returns(&tr.block.body, owner, params, semantic, &mut try_hits);
+            let mut catch_hits = HashMap::new();
+            let f_catch = match &tr.handler {
+                Some(handler) => walk_stmts_for_returns(
+                    &handler.body.body,
+                    owner,
+                    params,
+                    semantic,
+                    &mut catch_hits,
+                ),
+                None => StmtFlow::default(),
             };
-            if decl.init.as_ref()?.get_inner_expression().span() != function.span() {
-                return None;
+            f_try.merge(f_catch);
+            if let Some(fin) = &tr.finalizer {
+                let mut fin_hits = HashMap::new();
+                let f_fin =
+                    walk_stmts_for_returns(&fin.body, owner, params, semantic, &mut fin_hits);
+                if !f_fin.fallthrough {
+                    merge_reachable_jsx(out, fin_hits);
+                    return f_fin;
+                }
+                merge_reachable_jsx(out, try_hits);
+                merge_reachable_jsx(out, catch_hits);
+                merge_reachable_jsx(out, fin_hits);
+                f_try.breaks.extend(f_fin.breaks);
+                f_try.continues.extend(f_fin.continues);
+                f_try
+            } else {
+                merge_reachable_jsx(out, try_hits);
+                merge_reachable_jsx(out, catch_hits);
+                f_try
             }
-            id.symbol_id.get()?
         }
-        _ => {
-            let AstKind::Function(decl) = function else {
-                return None;
-            };
-            decl.id.as_ref()?.symbol_id.get()?
+        _ => StmtFlow::normal(),
+    }
+}
+
+fn walk_stmts_for_returns<'a>(
+    stmts: &'a [Statement<'a>],
+    owner: SymbolId,
+    params: &'a FormalParameters<'a>,
+    semantic: &Semantic<'a>,
+    out: &mut HashMap<Span, ReachableJsx<'a>>,
+) -> StmtFlow {
+    let mut flow = StmtFlow::normal();
+    for stmt in stmts {
+        if !flow.fallthrough {
+            break;
         }
+        let step = walk_stmt_for_returns(stmt, owner, params, semantic, out);
+        flow.fallthrough = step.fallthrough;
+        flow.breaks.extend(step.breaks);
+        flow.continues.extend(step.continues);
+    }
+    flow
+}
+
+fn collect_exported_reachable_jsx<'a>(
+    program: &'a Program<'a>,
+    exported: &HashSet<SymbolId>,
+    semantic: &Semantic<'a>,
+) -> HashMap<Span, ReachableJsx<'a>> {
+    let mut out = HashMap::new();
+    for stmt in &program.body {
+        match stmt {
+            Statement::FunctionDeclaration(f) => {
+                if let (Some(id), Some(body)) = (&f.id, &f.body)
+                    && let Some(sym) = id.symbol_id.get()
+                    && exported.contains(&sym)
+                {
+                    walk_stmts_for_returns(&body.statements, sym, &f.params, semantic, &mut out);
+                }
+            }
+            Statement::ExportDeclaration(ed) => match &ed.declaration {
+                Declaration::FunctionDeclaration(f) => {
+                    if let (Some(id), Some(body)) = (&f.id, &f.body)
+                        && let Some(sym) = id.symbol_id.get()
+                        && exported.contains(&sym)
+                    {
+                        walk_stmts_for_returns(
+                            &body.statements,
+                            sym,
+                            &f.params,
+                            semantic,
+                            &mut out,
+                        );
+                    }
+                }
+                Declaration::VariableDeclaration(vd) => {
+                    for decl in &vd.declarations {
+                        collect_var_decl_reachable_jsx(decl, exported, semantic, &mut out);
+                    }
+                }
+                _ => {}
+            },
+            Statement::VariableDeclaration(vd) => {
+                for decl in &vd.declarations {
+                    collect_var_decl_reachable_jsx(decl, exported, semantic, &mut out);
+                }
+            }
+            Statement::ExportDefaultDeclaration(edd) => {
+                if let ExportDefaultDeclarationKind::FunctionDeclaration(f) = &edd.declaration
+                    && let (Some(id), Some(body)) = (&f.id, &f.body)
+                    && let Some(sym) = id.symbol_id.get()
+                    && exported.contains(&sym)
+                {
+                    walk_stmts_for_returns(&body.statements, sym, &f.params, semantic, &mut out);
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn collect_var_decl_reachable_jsx<'a>(
+    decl: &'a VariableDeclarator<'a>,
+    exported: &HashSet<SymbolId>,
+    semantic: &Semantic<'a>,
+    out: &mut HashMap<Span, ReachableJsx<'a>>,
+) {
+    let BindingPattern::BindingIdentifier(id) = &decl.id else {
+        return;
     };
-    Some((owner, function, compound))
+    let Some(sym) = id.symbol_id.get() else {
+        return;
+    };
+    if !exported.contains(&sym) {
+        return;
+    }
+    let Some(init) = decl.init.as_ref() else {
+        return;
+    };
+    match unwrap_jsx_return_expr(init) {
+        Expression::ArrowFunctionExpression(arrow) => match &arrow.body {
+            ArrowFunctionBody::FunctionBody(body) => {
+                walk_stmts_for_returns(&body.statements, sym, &arrow.params, semantic, out);
+            }
+            expression_body => {
+                if let Some(expr) = expression_body.as_expression() {
+                    collect_value_jsx(expr, false, sym, &arrow.params, semantic, out);
+                }
+            }
+        },
+        Expression::FunctionExpression(func) => {
+            if let Some(body) = &func.body {
+                walk_stmts_for_returns(&body.statements, sym, &func.params, semantic, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn composes_external_jsx(
     entry: &ImportEntry<'_>,
     imported: &str,
     imports: &[Import],
-    exported: &HashSet<SymbolId>,
+    reachable: &HashMap<Span, ReachableJsx<'_>>,
     semantic: &Semantic<'_>,
 ) -> bool {
     let specifier = entry.module_request.name.as_str();
@@ -2143,18 +2771,15 @@ fn composes_external_jsx(
         let Some(AstKind::JSXElement(element)) = parents.next() else {
             continue;
         };
-        let Some((owner, function, compound)) = returned_jsx_owner(element, parents) else {
+        let Some(hit) = reachable.get(&element.span) else {
             continue;
         };
-        if !exported.contains(&owner) {
-            continue;
-        }
-        composed = (compound && !tag.attributes.is_empty())
+        composed = (hit.compound && !tag.attributes.is_empty())
             || forwards_jsx_parameter(
                 element,
-                function,
+                hit.params,
                 semantic,
-                scope.symbol_name(owner) == imported,
+                scope.symbol_name(hit.owner) == imported,
             );
     }
     composed
@@ -2275,6 +2900,18 @@ fn indirections(
             });
         }
     }
+    let has_renamed_value_import = module.import_entries.iter().any(|entry| {
+        !entry.is_type
+            && matches!(
+                &entry.import_name,
+                ImportImportName::Name(imported) if imported.name != entry.local_name.name
+            )
+    });
+    let reachable_jsx = if has_renamed_value_import {
+        collect_exported_reachable_jsx(program, &exported_values, semantic)
+    } else {
+        HashMap::new()
+    };
     for entry in &module.import_entries {
         if let ImportImportName::Name(imported) = &entry.import_name
             && imported.name != entry.local_name.name
@@ -2282,7 +2919,7 @@ fn indirections(
                 entry,
                 imported.name.as_str(),
                 imports,
-                &exported_values,
+                &reachable_jsx,
                 semantic,
             )
         {
@@ -2581,6 +3218,7 @@ export function ToggleGroup() {
             "export const Button = function render(p) { return <Base {...p} />; };",
             "function Button(p) { return <Base {...p} />; } export default Button;",
             "export function Button(p: Props): JSX.Element; export function Button(p: Props) { return <Base {...p} />; }",
+            "export function Button(p) { if (p.hidden) return null; return <Base {...p} />; }",
         ] {
             let source = format!("import {{ Button as Base }} from 'external-controls';\n{body}");
             let result = run(&[file(path, &source)], path)?;
@@ -2613,6 +3251,17 @@ export function ToggleGroup() {
             "export function Button(p) { return <Base disabled={other.disabled} />; }",
             "export function Button(p) { return <Base value={other[p.key]} />; }",
             "export function Button(p) { return <Base onClick={() => read(p)} />; }",
+            "export const Button = p => false && <Base {...p} />;",
+            "export const Button = p => true || <Base {...p} />;",
+            "export const Button = p => 'x' ?? <Base {...p} />;",
+            "export const Button = p => true ? null : <Base {...p} />;",
+            "export const Button = p => false ? <Base {...p} /> : null;",
+            "const OFF = false; export const Button = p => OFF && <Base {...p} />;",
+            "export function Button(p) { return null; return <Base {...p} />; }",
+            "export function Button(p) { if (false) return <Base {...p} />; return null; }",
+            "export function Button(p) { if (true) return null; return <Base {...p} />; }",
+            "export function Button(p) { try { return <Base {...p} />; } finally { return null; } }",
+            "export const Button = p => <div>{false && <Base {...p} />}</div>;",
         ] {
             let source = format!("import {{ Button as Base }} from 'external-controls';\n{body}");
             let result = run(&[file(path, &source)], path)?;
