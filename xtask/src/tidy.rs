@@ -964,7 +964,12 @@ fn check_js_ts_source(
     };
 
     let alloc = Allocator::default();
-    let ret = Parser::new(&alloc, src, source_type).parse();
+    let ret = Parser::new(&alloc, src, source_type)
+        .with_options(oxc::parser::ParseOptions {
+            build_module_record: true,
+            ..Default::default()
+        })
+        .parse();
     if ret.fatal_error {
         bail!("oxc failed to parse {rel}");
     }
@@ -979,7 +984,11 @@ fn check_js_ts_source(
             format!("{rel}:{line}: comment disallowed (zero comment budget)"),
         ));
     }
-    for entry in &ret.module_record.local_export_entries {
+    let module = ret
+        .module_record
+        .as_ref()
+        .with_context(|| format!("oxc omitted the requested module record for {rel}"))?;
+    for entry in &module.local_export_entries {
         if let (
             oxc::syntax::module_record::ExportExportName::Name(exported),
             oxc::syntax::module_record::ExportLocalName::Name(local),
@@ -1007,7 +1016,7 @@ fn check_js_ts_source(
             }
         }
     }
-    for entry in &ret.module_record.import_entries {
+    for entry in &module.import_entries {
         if let oxc::syntax::module_record::ImportImportName::Name(imported) = &entry.import_name
             && imported.name != entry.local_name.name
         {
@@ -1033,7 +1042,7 @@ fn check_js_ts_source(
             imported_symbols.push((spec.to_string(), sym));
         }
     }
-    for entry in &ret.module_record.indirect_export_entries {
+    for entry in &module.indirect_export_entries {
         if entry.module_request.is_some() {
             let line = lines.line_of(usize::try_from(entry.span.start)?);
             findings.push((

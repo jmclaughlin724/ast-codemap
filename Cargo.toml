@@ -74,7 +74,7 @@ blake3 = "1.8"
 cargo_metadata = "0.23"
 clap = { version = "4.6", features = ["derive"] }
 dunce = "1"
-deno_package_json = "0.63"
+deno_package_json = "0.64"
 etalii-lark = "0.4"
 ferralk-glob = "1.4"
 gix = { version = "0.91", default-features = false, features = [
@@ -92,7 +92,7 @@ icu_normalizer = { version = "2", default-features = false, features = ["compile
 ignore = "0.4"
 json-serde = "1.1"
 nodejs_package_json = "0.5"
-oxc = { version = "0.163", default-features = false, features = [
+oxc = { version = "0.164", default-features = false, features = [
   "codegen",
   "isolated_declarations",
   "semantic",

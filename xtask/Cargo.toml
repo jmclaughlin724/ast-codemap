@@ -11,7 +11,7 @@ anyhow = "1.0.105"
 [dev-dependencies]
 codemap = { package = "ast-codemap", path = ".." }
 jsonschema = { version = "0.67", default-features = false }
-oxc = { version = "0.163", default-features = false, features = [
+oxc = { version = "0.164", default-features = false, features = [
   "codegen",
   "isolated_declarations",
   "semantic",

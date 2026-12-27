@@ -242,7 +242,12 @@ pub fn extract<Fs: FileSystem + 'static>(
         source_type = source_type.with_jsx(true);
     }
     let alloc = Allocator::default();
-    let ret = Parser::new(&alloc, src, source_type).parse();
+    let ret = Parser::new(&alloc, src, source_type)
+        .with_options(oxc::parser::ParseOptions {
+            build_module_record: true,
+            ..Default::default()
+        })
+        .parse();
     if ret.is_flow_language {
         return Ok(Extracted::unparsed("flow"));
     }
@@ -292,7 +297,12 @@ pub fn extract<Fs: FileSystem + 'static>(
             })
             .collect::<Result<Vec<_>>>()?,
     );
-    let module = &ret.module_record;
+    let module = ret.module_record.as_ref().ok_or_else(|| {
+        anyhow!(
+            "oxc omitted the requested module record for {}",
+            abs.display()
+        )
+    })?;
 
     let mut symbols_by_spec: HashMap<&str, BTreeSet<String>> = HashMap::new();
     for entry in &module.import_entries {
