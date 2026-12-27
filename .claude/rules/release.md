@@ -1,23 +1,19 @@
 ---
 paths:
-  - ".github/**"
+  - ".github/RELEASING.md"
+  - ".github/workflows/release.yml"
+  - ".github/workflows/install-pins.yml"
+  - ".github/workflows/installers.yml"
+  - ".github/workflows/docs.yml"
   - ".githooks/**"
   - "Formula/**"
-  - "tests/repository.cases.mts"
   - "tests/release-identity.cases.mts"
-  - "package.json"
-  - "package-lock.json"
-  - "schemas/package*.json"
-  - "Cargo.toml"
-  - "Cargo.lock"
-  - "fuzz/Cargo.lock"
-  - "src/lib.rs"
   - "docs/changelog/**"
   - "server.json"
   - "plugin.json"
   - "mcp.json"
   - ".claude-plugin/**"
-  - ".agents/**"
+  - ".agents/plugins/**"
   - "claude/**"
   - "codex/**"
   - "antigravity/**"
@@ -26,7 +22,7 @@ paths:
 
 # Plugins and release
 
-- Keep each `<host>/ast-codemap/` self-contained. No escaping links or embedded docs site. Follow the [release contract](../../.github/RELEASING.md) and [local development](../../.github/RELEASING.md#local-claude-code-development).
+- Keep each `<host>/ast-codemap/` self-contained. No escaping links or embedded docs site. Follow the [release contract](../../.github/RELEASING.md) and [local development](../../.github/RELEASING.md#local-claude-code-development); use `/release` ([release skill](../skills/release/SKILL.md)) when explicitly cutting or recovering a release.
 - Run `cargo test -p xtask --locked -- plugin_manifests_and_versions_are_consistent` and `cargo test --locked --test cli plugin_folder_launchers_run_a_release_binary_or_name_the_release`. Never clean shared targets.
 - Verify the exact revision and [workflow conditions](../../docs/adr/0003-ci-workflows-and-tests.md). Update pins with `gh actions-lock`; verify with `gh actions-lock --verify`. Pin reusable workflows by full SHA.
 - Before choosing a release number, compare the public Rust API with the published crate and test CLI and MCP consumers separately. Follow [Cargo compatibility](https://doc.rust-lang.org/cargo/reference/semver.html): breaking a supported `0.x` API requires a new incompatible series. Draft notes do not authorize a version bump or publication.

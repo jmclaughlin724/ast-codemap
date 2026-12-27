@@ -2,7 +2,7 @@ import { deepStrictEqual, ok, strictEqual, throws } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { globSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { globSync, lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { test } from "node:test";
 import { parseArgs } from "node:util";
@@ -691,4 +691,56 @@ void test("self-contained plugins ship the same launcher, skill and icons", () =
     ["antigravity/ast-codemap/assets/logo.svg", "assets/logo.svg"],
   ]))
     deepStrictEqual(readFileSync(src), readFileSync(copy), src);
+});
+
+function splitSkill(path: string) {
+  const raw = readFileSync(path, "utf8");
+  ok(raw.startsWith("---\n"), `${path}: expected YAML frontmatter`);
+  const end = raw.indexOf("\n---\n", 4);
+  ok(end > 4, `${path}: missing closing frontmatter delimiter`);
+  const doc = parseDocument(raw.slice(4, end));
+  deepStrictEqual(doc.errors, [], path);
+  return {
+    frontmatter: workflowMap(doc.toJS({ mapAsMap: true }), path),
+    body: raw.slice(end + "\n---\n".length),
+  };
+}
+
+void test("project release skill stays synchronized across hosts without symlinks", () => {
+  for (const path of [
+    ".claude/skills/release",
+    ".claude/skills/release/SKILL.md",
+    ".agents/skills/release",
+    ".agents/skills/release/SKILL.md",
+    ".agents/skills/release/agents",
+    ".agents/skills/release/agents/openai.yaml",
+  ]) {
+    strictEqual(lstatSync(path).isSymbolicLink(), false, `${path}: must not be a symlink`);
+  }
+  const claudeSkill = splitSkill(".claude/skills/release/SKILL.md");
+  const agentsSkill = splitSkill(".agents/skills/release/SKILL.md");
+  strictEqual(claudeSkill.frontmatter.get("name"), "release");
+  strictEqual(claudeSkill.frontmatter.get("disable-model-invocation"), true);
+  const description = claudeSkill.frontmatter.get("description");
+  ok(typeof description === "string" && description.length > 0);
+  strictEqual(agentsSkill.frontmatter.get("name"), "release");
+  strictEqual(agentsSkill.frontmatter.get("disable-model-invocation"), undefined);
+  strictEqual(
+    agentsSkill.frontmatter.get("description"),
+    `Manual workflow — invoke only when explicitly requested by the user. ${description}`,
+  );
+  strictEqual(agentsSkill.body, claudeSkill.body);
+  const openaiDoc = parseDocument(
+    readFileSync(".agents/skills/release/agents/openai.yaml", "utf8"),
+  );
+  deepStrictEqual(openaiDoc.errors, []);
+  const openaiConfig = workflowMap(
+    openaiDoc.toJS({ mapAsMap: true }),
+    ".agents/skills/release/agents/openai.yaml",
+  );
+  const policy = workflowMap(
+    openaiConfig.get("policy"),
+    ".agents/skills/release/agents/openai.yaml",
+  );
+  strictEqual(policy.get("allow_implicit_invocation"), false);
 });
