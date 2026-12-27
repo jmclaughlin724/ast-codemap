@@ -185,19 +185,278 @@ mod tests {
         assert_eq!(std::fs::read_to_string(file)?, original);
         Ok(())
     }
+
+    #[test]
+    fn patch_fuzzy_unicode_crlf_and_trailing_blank_lines_match_codex() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let cwd = root
+            .path()
+            .to_str()
+            .ok_or_else(|| anyhow!("non-UTF8 fixture"))?;
+
+        let fuzzy_file = root.path().join("fuzzy.ts");
+        let fuzzy_original = "function demo() {\n    const label = \u{201C}foo\u{2014}bar\u{201D};\u{00A0}\n    const value = 1;\n}\n";
+        std::fs::write(&fuzzy_file, fuzzy_original)?;
+        let fuzzy_patch = "*** Begin Patch\n*** Update File: fuzzy.ts\n@@ function demo() {\n const label = \"foo-bar\";\n-  const value = 1;\n+    const value = 2;\n*** End Patch\n";
+        let fuzzy_expected = "function demo() {\n    const label = \u{201C}foo\u{2014}bar\u{201D};\u{00A0}\n    const value = 2;\n}\n";
+        for intent in [
+            codex_write_intent(
+                None,
+                cwd,
+                None,
+                "apply_patch",
+                &json!({"command": fuzzy_patch}),
+                true,
+            )?,
+            hermes_write_intent(cwd, "patch", &json!({"patch": fuzzy_patch}), true)?,
+        ] {
+            assert!(intent.problems.is_empty(), "{:?}", intent.problems);
+            assert_eq!(
+                intent.proposed_contents,
+                vec![(fuzzy_file.clone(), fuzzy_expected.to_owned())]
+            );
+        }
+
+        let crlf_file = root.path().join("crlf.txt");
+        std::fs::write(&crlf_file, "first\r\nsame\r\n")?;
+        let crlf_patch =
+            "*** Begin Patch\n*** Update File: crlf.txt\n@@\n first\n-same\n+next\n*** End Patch\n";
+        for intent in [
+            codex_write_intent(
+                None,
+                cwd,
+                None,
+                "apply_patch",
+                &json!({"command": crlf_patch}),
+                true,
+            )?,
+            hermes_write_intent(cwd, "patch", &json!({"patch": crlf_patch}), true)?,
+        ] {
+            assert!(intent.problems.is_empty(), "{:?}", intent.problems);
+            assert_eq!(
+                intent.proposed_contents,
+                vec![(crlf_file.clone(), "first\r\nnext\r\n".to_owned())]
+            );
+        }
+
+        let blank_file = root.path().join("blank.txt");
+        std::fs::write(&blank_file, "first\nsame\n\n")?;
+        let blank_patch = "*** Begin Patch\n*** Update File: blank.txt\n@@\n first\n-same\n+next\n*** End Patch\n";
+        let blank_intent = codex_write_intent(
+            None,
+            cwd,
+            None,
+            "apply_patch",
+            &json!({"command": blank_patch}),
+            true,
+        )?;
+        assert!(
+            blank_intent.problems.is_empty(),
+            "{:?}",
+            blank_intent.problems
+        );
+        assert_eq!(
+            blank_intent.proposed_contents,
+            vec![(blank_file, "first\nnext\n\n".to_owned())]
+        );
+
+        let eof_file = root.path().join("eof.txt");
+        std::fs::write(&eof_file, "alpha\nbeta\n")?;
+        let eof_patch = "*** Begin Patch\n*** Update File: eof.txt\n@@\n alpha\n-beta\n+gamma\n \n*** End of File\n*** End Patch\n";
+        let eof_intent = codex_write_intent(
+            None,
+            cwd,
+            None,
+            "apply_patch",
+            &json!({"command": eof_patch}),
+            true,
+        )?;
+        assert!(eof_intent.problems.is_empty(), "{:?}", eof_intent.problems);
+        assert_eq!(
+            eof_intent.proposed_contents,
+            vec![(eof_file, "alpha\ngamma\n".to_owned())]
+        );
+        Ok(())
+    }
 }
 
-enum PatchChangeLine {
-    Context(String),
-    Remove(String),
-    Add(String),
+#[derive(Clone, Copy)]
+enum LineEnding {
+    Lf,
+    CrLf,
+    Cr,
+}
+
+impl LineEnding {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Lf => "\n",
+            Self::CrLf => "\r\n",
+            Self::Cr => "\r",
+        }
+    }
+}
+
+struct SourceLine {
+    text: String,
+    ending: Option<LineEnding>,
+}
+
+struct SourceFile {
+    lines: Vec<SourceLine>,
+    preferred_ending: LineEnding,
+}
+
+impl SourceFile {
+    fn parse(contents: &str) -> Self {
+        let mut lines = Vec::new();
+        let mut preferred_ending = None;
+        let mut line_start = 0usize;
+        let mut cursor = 0usize;
+        let bytes = contents.as_bytes();
+        while cursor < bytes.len() {
+            let (ending, ending_len) = match bytes.get(cursor) {
+                Some(b'\r') if bytes.get(cursor + 1) == Some(&b'\n') => (LineEnding::CrLf, 2),
+                Some(b'\r') => (LineEnding::Cr, 1),
+                Some(b'\n') => (LineEnding::Lf, 1),
+                _ => {
+                    cursor += 1;
+                    continue;
+                }
+            };
+            preferred_ending.get_or_insert(ending);
+            if let Some(slice) = contents.get(line_start..cursor) {
+                lines.push(SourceLine {
+                    text: slice.to_owned(),
+                    ending: Some(ending),
+                });
+            }
+            cursor += ending_len;
+            line_start = cursor;
+        }
+        if line_start < contents.len()
+            && let Some(slice) = contents.get(line_start..)
+        {
+            lines.push(SourceLine {
+                text: slice.to_owned(),
+                ending: None,
+            });
+        }
+        Self {
+            lines,
+            preferred_ending: preferred_ending.unwrap_or(LineEnding::Lf),
+        }
+    }
+
+    fn line_texts(&self) -> Vec<String> {
+        self.lines.iter().map(|line| line.text.clone()).collect()
+    }
+
+    fn apply_replacements(&mut self, replacements: &[(usize, usize, Vec<String>)]) -> Option<()> {
+        let mut source_lines = std::mem::take(&mut self.lines).into_iter();
+        let mut new_lines = Vec::new();
+        let mut source_index = 0usize;
+        for (start_idx, old_len, new_segment) in replacements {
+            let skip = start_idx.checked_sub(source_index)?;
+            new_lines.extend(source_lines.by_ref().take(skip));
+            for _ in source_lines.by_ref().take(*old_len) {}
+            new_lines.extend(new_segment.iter().map(|text| SourceLine {
+                text: text.clone(),
+                ending: Some(self.preferred_ending),
+            }));
+            source_index = start_idx.checked_add(*old_len)?;
+        }
+        new_lines.extend(source_lines);
+        for line in &mut new_lines {
+            line.ending.get_or_insert(self.preferred_ending);
+        }
+        self.lines = new_lines;
+        Some(())
+    }
+
+    fn into_contents(self) -> String {
+        let mut contents = String::new();
+        for line in self.lines {
+            contents.push_str(&line.text);
+            if let Some(ending) = line.ending {
+                contents.push_str(ending.as_str());
+            }
+        }
+        contents
+    }
 }
 
 #[derive(Default)]
 struct PatchChunk {
     anchor: Option<String>,
-    lines: Vec<PatchChangeLine>,
+    old_lines: Vec<String>,
+    new_lines: Vec<String>,
+    context_line_indices: Vec<(usize, usize)>,
+    has_lines: bool,
     eof: bool,
+}
+
+fn normalise_patch_line(s: &str) -> String {
+    s.trim()
+        .chars()
+        .map(|c| match c {
+            '\u{2010}' | '\u{2011}' | '\u{2012}' | '\u{2013}' | '\u{2014}' | '\u{2015}'
+            | '\u{2212}' => '-',
+            '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}' => '\'',
+            '\u{201C}' | '\u{201D}' | '\u{201E}' | '\u{201F}' => '"',
+            '\u{00A0}' | '\u{2002}' | '\u{2003}' | '\u{2004}' | '\u{2005}' | '\u{2006}'
+            | '\u{2007}' | '\u{2008}' | '\u{2009}' | '\u{200A}' | '\u{202F}' | '\u{205F}'
+            | '\u{3000}' => ' ',
+            other => other,
+        })
+        .collect()
+}
+
+fn seek_sequence(lines: &[String], pattern: &[String], start: usize, eof: bool) -> Option<usize> {
+    if pattern.is_empty() {
+        return Some(start);
+    }
+    let max_start = lines.len().checked_sub(pattern.len())?;
+    let search_start = if eof { max_start.max(start) } else { start };
+    if search_start > max_start {
+        return None;
+    }
+    for i in search_start..=max_start {
+        if lines.get(i..i + pattern.len()) == Some(pattern) {
+            return Some(i);
+        }
+    }
+    for i in search_start..=max_start {
+        if lines.get(i..i + pattern.len()).is_some_and(|window| {
+            window
+                .iter()
+                .zip(pattern)
+                .all(|(lhs, rhs)| lhs.trim_end() == rhs.trim_end())
+        }) {
+            return Some(i);
+        }
+    }
+    for i in search_start..=max_start {
+        if lines.get(i..i + pattern.len()).is_some_and(|window| {
+            window
+                .iter()
+                .zip(pattern)
+                .all(|(lhs, rhs)| lhs.trim() == rhs.trim())
+        }) {
+            return Some(i);
+        }
+    }
+    for i in search_start..=max_start {
+        if lines.get(i..i + pattern.len()).is_some_and(|window| {
+            window
+                .iter()
+                .zip(pattern)
+                .all(|(lhs, rhs)| normalise_patch_line(lhs) == normalise_patch_line(rhs))
+        }) {
+            return Some(i);
+        }
+    }
+    None
 }
 
 fn extract_patch_chunks(change_tree: &Tree, source: &str) -> Result<Vec<PatchChunk>> {
@@ -245,17 +504,20 @@ fn extract_patch_chunks(change_tree: &Tree, source: &str) -> Result<Vec<PatchChu
                     _ => bail!("apply_patch change_line missing source span"),
                 };
                 let stripped = raw_line.trim_end_matches('\n');
-                let entry = if let Some(rest) = stripped.strip_prefix('+') {
-                    PatchChangeLine::Add(rest.to_string())
-                } else if let Some(rest) = stripped.strip_prefix('-') {
-                    PatchChangeLine::Remove(rest.to_string())
-                } else if let Some(rest) = stripped.strip_prefix(' ') {
-                    PatchChangeLine::Context(rest.to_string())
-                } else {
-                    PatchChangeLine::Context(stripped.to_string())
-                };
                 if let Some(chunk) = chunks.last_mut() {
-                    chunk.lines.push(entry);
+                    chunk.has_lines = true;
+                    if let Some(rest) = stripped.strip_prefix('+') {
+                        chunk.new_lines.push(rest.to_string());
+                    } else if let Some(rest) = stripped.strip_prefix('-') {
+                        chunk.old_lines.push(rest.to_string());
+                    } else {
+                        let text = stripped.strip_prefix(' ').unwrap_or(stripped).to_string();
+                        chunk
+                            .context_line_indices
+                            .push((chunk.old_lines.len(), chunk.new_lines.len()));
+                        chunk.old_lines.push(text.clone());
+                        chunk.new_lines.push(text);
+                    }
                 }
             }
             _ => {}
@@ -265,49 +527,66 @@ fn extract_patch_chunks(change_tree: &Tree, source: &str) -> Result<Vec<PatchChu
 }
 
 fn apply_patch_chunks(existing: &str, chunks: &[PatchChunk]) -> Option<String> {
-    let lines: Vec<&str> = existing.lines().collect();
-    let mut output = Vec::new();
-    let mut appended = Vec::new();
-    let mut cursor = 0usize;
+    let mut source_file = SourceFile::parse(existing);
+    let original_lines = source_file.line_texts();
+    let mut replacements: Vec<(usize, usize, Vec<String>)> = Vec::new();
+    let mut line_index = 0usize;
     for chunk in chunks {
-        if chunk.lines.is_empty() {
+        if !chunk.has_lines {
             return None;
         }
-        if let Some(anchor) = chunk.anchor.as_deref() {
-            let offset = lines[cursor..].iter().position(|line| *line == anchor)?;
-            let after = cursor + offset + 1;
-            output.extend_from_slice(&lines[cursor..after]);
-            cursor = after;
+        if let Some(anchor) = &chunk.anchor {
+            let idx = seek_sequence(
+                &original_lines,
+                std::slice::from_ref(anchor),
+                line_index,
+                false,
+            )?;
+            line_index = idx + 1;
         }
-        let pattern: Vec<&str> = chunk
-            .lines
-            .iter()
-            .filter_map(|l| match l {
-                PatchChangeLine::Context(s) | PatchChangeLine::Remove(s) => Some(s.as_str()),
-                PatchChangeLine::Add(_) => None,
-            })
-            .collect();
-        let replacement = chunk.lines.iter().filter_map(|line| match line {
-            PatchChangeLine::Context(s) | PatchChangeLine::Add(s) => Some(s.as_str()),
-            PatchChangeLine::Remove(_) => None,
-        });
-        if pattern.is_empty() {
-            appended.extend(replacement);
+        if chunk.old_lines.is_empty() {
+            replacements.push((original_lines.len(), 0, chunk.new_lines.clone()));
             continue;
         }
-        let last = lines.len().checked_sub(pattern.len())?;
-        let start = if chunk.eof { last.max(cursor) } else { cursor };
-        let pos = (start..=last).find(|&i| lines[i..].starts_with(&pattern))?;
-        output.extend_from_slice(&lines[cursor..pos]);
-        output.extend(replacement);
-        cursor = pos + pattern.len();
+        let mut pattern: &[String] = &chunk.old_lines;
+        let mut new_slice: &[String] = &chunk.new_lines;
+        let mut found = seek_sequence(&original_lines, pattern, line_index, chunk.eof);
+        if found.is_none() && pattern.last().is_some_and(String::is_empty) {
+            pattern = pattern.get(..pattern.len().checked_sub(1)?)?;
+            if new_slice.last().is_some_and(String::is_empty) {
+                new_slice = new_slice.get(..new_slice.len().checked_sub(1)?)?;
+            }
+            found = seek_sequence(&original_lines, pattern, line_index, chunk.eof);
+        }
+        let start_idx = found?;
+        let mut old_start = 0usize;
+        let mut new_start = 0usize;
+        for &(old_context, new_context) in &chunk.context_line_indices {
+            if old_context >= pattern.len() || new_context >= new_slice.len() {
+                break;
+            }
+            if old_start != old_context || new_start != new_context {
+                replacements.push((
+                    start_idx + old_start,
+                    old_context.checked_sub(old_start)?,
+                    new_slice.get(new_start..new_context)?.to_vec(),
+                ));
+            }
+            old_start = old_context + 1;
+            new_start = new_context + 1;
+        }
+        if old_start != pattern.len() || new_start != new_slice.len() {
+            replacements.push((
+                start_idx + old_start,
+                pattern.len().checked_sub(old_start)?,
+                new_slice.get(new_start..)?.to_vec(),
+            ));
+        }
+        line_index = start_idx + pattern.len();
     }
-    output.extend_from_slice(&lines[cursor..]);
-    output.extend(appended);
-    if output.last() != Some(&"") {
-        output.push("");
-    }
-    Some(output.join("\n"))
+    replacements.sort_by_key(|(index, _, _)| *index);
+    source_file.apply_replacements(&replacements)?;
+    Some(source_file.into_contents())
 }
 
 fn resolve_codex_path(
