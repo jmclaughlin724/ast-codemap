@@ -298,7 +298,6 @@ interface TokenDetail {
   freshInput: number;
   cached: number;
   output: number;
-  toolCalls: number;
 }
 
 export interface CompleteRuns {
@@ -306,7 +305,26 @@ export interface CompleteRuns {
   codemap: RunMetrics;
 }
 
+export function callSummary(runs: CompleteRuns[]): string {
+  const counts = (mode: "default" | "codemap") =>
+    runs.flatMap((pair) => {
+      const value = pair[mode].tool_calls;
+      return value === undefined ? [] : [value];
+    });
+  const baseline = counts("default");
+  const codemap = counts("codemap");
+  if (baseline.length + codemap.length === 0) return "calls not recorded";
+  const label = (values: number[]) => {
+    if (values.length === 0) return "not recorded";
+    if (values.length < runs.length)
+      return `partial (${String(values.length)}/${String(runs.length)})`;
+    return COUNT.format(values.reduce((total, value) => total + value, 0));
+  };
+  return `${label(baseline)} → ${label(codemap)} calls`;
+}
+
 interface Comparison {
+  calls: string;
   default: ModeTotals;
   codemap: ModeTotals;
   defaultDetail: TokenDetail | undefined;
@@ -383,18 +401,16 @@ function addDetail(sum: TokenDetail, run: RunMetrics): TokenDetail {
     freshInput: sum.freshInput + run.fresh_input_tokens,
     cached: sum.cached + run.cached_input_tokens,
     output: sum.output + run.output_tokens,
-    toolCalls: sum.toolCalls + (run.tool_calls ?? 0),
   };
 }
 
-const NO_DETAIL: TokenDetail = { freshInput: 0, cached: 0, output: 0, toolCalls: 0 };
+const NO_DETAIL: TokenDetail = { freshInput: 0, cached: 0, output: 0 };
 
 function tokenDetail(runs: CompleteRuns[], mode: "default" | "codemap"): TokenDetail | undefined {
-  const detailed = runs.filter((pair) => pair.default.fresh_input_tokens !== undefined);
-  if (detailed.length === 0) {
+  if (runs.length === 0 || runs.some((pair) => pair[mode].fresh_input_tokens === undefined)) {
     return undefined;
   }
-  return detailed.reduce((sum, pair) => addDetail(sum, pair[mode]), NO_DETAIL);
+  return runs.reduce((sum, pair) => addDetail(sum, pair[mode]), NO_DETAIL);
 }
 
 function runTotals(run: RunMetrics): ModeTotals {
@@ -423,6 +439,7 @@ function aggregateComparison(agent: AgentBenchSummary): Comparison {
       durationMs: aggregate.codemap_duration_ms,
       turns: aggregate.codemap_turns,
     },
+    calls: callSummary(runs),
     defaultDetail: tokenDetail(runs, "default"),
     codemapDetail: tokenDetail(runs, "codemap"),
     defaultRecallPct: graded ? aggregate.default_avg_recall_pct : undefined,
@@ -434,6 +451,7 @@ function taskComparison(runs: CompleteRuns): Comparison {
   return {
     default: runTotals(runs.default),
     codemap: runTotals(runs.codemap),
+    calls: callSummary([runs]),
     defaultDetail: tokenDetail([runs], "default"),
     codemapDetail: tokenDetail([runs], "codemap"),
     defaultRecallPct: oracleRecallPct(runs.default),
@@ -458,8 +476,8 @@ function breakdown(comparison: Comparison, speedRatio: number): Stat[] {
         value: `${TOKEN_COUNT.format(defaultDetail.cached)} → ${TOKEN_COUNT.format(codemapDetail.cached)}`,
       },
       {
-        label: "Output · Calls",
-        value: `${TOKEN_COUNT.format(defaultDetail.output)}→${TOKEN_COUNT.format(codemapDetail.output)} · ${String(defaultDetail.toolCalls)}→${String(codemapDetail.toolCalls)}`,
+        label: "Output",
+        value: `${TOKEN_COUNT.format(defaultDetail.output)} → ${TOKEN_COUNT.format(codemapDetail.output)}`,
       },
     ];
   }
@@ -521,7 +539,7 @@ function comparisonCard(
     codemapSeconds: SECONDS.format(comparison.codemap.durationMs / 1000),
     breakdown: breakdown(comparison, speedRatio),
     footnote: partial ? agent.note : undefined,
-    turns: `${String(comparison.default.turns)} → ${String(comparison.codemap.turns)} ${agent.turns_unit ?? "turns"}${recall}`,
+    turns: `${String(comparison.default.turns)} → ${String(comparison.codemap.turns)} ${agent.turns_unit ?? "turns"} · ${comparison.calls}${recall}`,
   };
 }
 

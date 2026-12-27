@@ -4,6 +4,7 @@ paths:
   - ".githooks/**"
   - "Formula/**"
   - "tests/repository.cases.mts"
+  - "tests/release-identity.cases.mts"
   - "package.json"
   - "package-lock.json"
   - "schemas/package*.json"

@@ -256,6 +256,16 @@ pub fn update(repo: &Repo, store: &mut Store) -> Result<HistoryReport> {
 pub(crate) struct HistoryPlan {
     pub(crate) report: HistoryReport,
     expected: Option<String>,
+    action: HistoryAction,
+}
+
+enum HistoryAction {
+    NonGit,
+    Unborn,
+    Commit(Box<CommitPlan>),
+}
+
+struct CommitPlan {
     head: gix::ObjectId,
     params_key: String,
     counts: Counts,
@@ -264,28 +274,82 @@ pub(crate) struct HistoryPlan {
     note: Option<String>,
 }
 
+struct HistoryInputs {
+    key: String,
+    shallow: bool,
+    mailmap: gix::mailmap::Snapshot,
+}
+
+impl HistoryInputs {
+    fn read(repo: &Repo, git: &gix::Repository) -> Result<Self> {
+        let boundaries = git
+            .shallow_commits()
+            .context("reading shallow boundaries")?;
+        let mut mailmap = gix::mailmap::Snapshot::default();
+        git.open_mailmap_into(&mut mailmap)
+            .context("reading history mailmap")?;
+        let mut digest = blake3::Hasher::new();
+        if let Some(commits) = &boundaries {
+            for id in commits.iter() {
+                digest.update(id.to_string().as_bytes());
+            }
+        }
+        digest.update(b"|");
+        for entry in mailmap.entries() {
+            for field in [
+                Some(entry.old_email()),
+                entry.old_name(),
+                entry.new_email(),
+                entry.new_name(),
+            ] {
+                if let Some(bytes) = field {
+                    digest.update(&u64::try_from(bytes.len())?.to_le_bytes());
+                    digest.update(bytes);
+                } else {
+                    digest.update(&u64::MAX.to_le_bytes());
+                }
+            }
+        }
+        let key = format!(
+            "{}|{:?}|{}|{}",
+            repo.config.coupling.max_changeset_size,
+            repo.config.history.exclude_authors,
+            repo.config.history.max_commits,
+            digest.finalize().to_hex()
+        );
+        Ok(Self {
+            key,
+            shallow: boundaries.is_some(),
+            mailmap,
+        })
+    }
+}
+
 pub(crate) fn prepare(repo: &Repo, conn: &Connection, full: bool) -> Result<Option<HistoryPlan>> {
+    let stored_head = get_meta(conn, "history_head")?;
+    let empty = |action| {
+        (full || stored_head.is_some()).then(|| HistoryPlan {
+            report: HistoryReport::default(),
+            expected: stored_head.clone(),
+            action,
+        })
+    };
     let Some(mut git) = repo.open_git()? else {
-        return Ok(None);
+        return Ok(empty(HistoryAction::NonGit));
     };
     let head = match git.head_id() {
         Ok(id) => id.detach(),
-        Err(_) if git.head()?.is_unborn() => return Ok(None),
+        Err(_) if git.head()?.is_unborn() => return Ok(empty(HistoryAction::Unborn)),
         Err(e) => return Err(e).context("reading HEAD"),
     };
-    let params_key = format!(
-        "{}|{:?}|{}",
-        repo.config.coupling.max_changeset_size,
-        repo.config.history.exclude_authors,
-        repo.config.history.max_commits
-    );
-    let shallow = git
-        .is_shallow()
-        .context("reading whether the repository is a shallow clone")?;
+    let HistoryInputs {
+        key: params_key,
+        shallow,
+        mailmap,
+    } = HistoryInputs::read(repo, &git)?;
     let index = git.index_or_empty()?;
     let cache = git.compute_object_cache_size_for_tree_diffs(&index);
     git.object_cache_size_if_unset(cache);
-    let mailmap = git.open_mailmap();
     let max_files = usize::try_from(repo.config.coupling.max_changeset_size)?;
     let max_commits = repo.config.history.max_commits;
     let empty = git.empty_tree();
@@ -296,9 +360,9 @@ pub(crate) fn prepare(repo: &Repo, conn: &Connection, full: bool) -> Result<Opti
         ..Default::default()
     };
 
-    let stored_head = get_meta(conn, "history_head")?;
     let last: Option<gix::ObjectId> = stored_head
         .as_deref()
+        .filter(|_| !full)
         .map(|s| gix::ObjectId::from_hex(s.as_bytes()))
         .transpose()
         .context("decoding stored history head")?;
@@ -440,16 +504,18 @@ pub(crate) fn prepare(repo: &Repo, conn: &Connection, full: bool) -> Result<Opti
             rebuilt: !incremental,
         },
         expected: stored_head,
-        head,
-        params_key,
-        counts,
-        renames: sqlite_renames,
-        capped,
-        note: history_note,
+        action: HistoryAction::Commit(Box::new(CommitPlan {
+            head,
+            params_key,
+            counts,
+            renames: sqlite_renames,
+            capped,
+            note: history_note,
+        })),
     }))
 }
 
-pub(crate) fn clear_history(tx: &Transaction<'_>) -> Result<()> {
+fn clear_history(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch("DELETE FROM file_revs; DELETE FROM author_revs; DELETE FROM pair_revs;")?;
     for key in [
         "history_head",
@@ -467,13 +533,29 @@ impl HistoryPlan {
         if get_meta(tx, "history_head")? != self.expected {
             return Ok(false);
         }
-        let git = repo
-            .open_git()?
+        let current = Repo::discover_readonly(&repo.root)?
             .context("repository disappeared during history preparation")?;
-        if git.head_id()?.detach() != self.head {
+        if current.root != repo.root || current.git_dir != repo.git_dir {
             return Ok(false);
         }
-        if self.report.rebuilt {
+        match (&self.action, current.open_git()?) {
+            (HistoryAction::NonGit, None) => clear_history(tx)?,
+            (HistoryAction::Unborn, Some(git)) if git.head()?.is_unborn() => clear_history(tx)?,
+            (HistoryAction::Commit(plan), Some(git))
+                if git.head_id()?.detach() == plan.head
+                    && HistoryInputs::read(&current, &git)?.key == plan.params_key =>
+            {
+                plan.publish(tx, self.report.rebuilt)?;
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+}
+
+impl CommitPlan {
+    fn publish(&self, tx: &Transaction<'_>, rebuilt: bool) -> Result<()> {
+        if rebuilt {
             clear_history(tx)?;
         } else {
             for batch in &self.renames {
@@ -511,7 +593,7 @@ impl HistoryPlan {
             Some(n) => set_meta(tx, "history_note", n)?,
             None => delete_meta(tx, "history_note")?,
         }
-        Ok(true)
+        Ok(())
     }
 }
 

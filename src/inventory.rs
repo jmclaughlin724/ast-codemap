@@ -101,14 +101,14 @@ pub fn rebuild(
 ) -> Result<(SyncReport, crate::history::HistoryReport)> {
     let lock = acquire_sync_lock(repo)?;
     let _history_lock = crate::history::lock_history(repo)?;
-    let history = crate::history::prepare(repo, store.conn(), true)?;
-    let (report, _) =
-        sync_tracking_changes(repo, store, ex, &lock, Refresh::Full(history.as_ref()))?;
-    Ok((report, history.map(|plan| plan.report).unwrap_or_default()))
+    let history = crate::history::prepare(repo, store.conn(), true)?
+        .context("missing replacement history plan")?;
+    let (report, _) = sync_tracking_changes(repo, store, ex, &lock, Refresh::Full(&history))?;
+    Ok((report, history.report))
 }
 
 pub(crate) enum Refresh<'a> {
-    Full(Option<&'a crate::history::HistoryPlan>),
+    Full(&'a crate::history::HistoryPlan),
     Incremental(BTreeSet<String>),
 }
 
@@ -120,15 +120,15 @@ pub(crate) fn sync_tracking_changes(
     mode: Refresh<'_>,
 ) -> Result<(SyncReport, Scan)> {
     let baseline = Store::open_snapshot(&repo.db_path)?;
-    let full = matches!(mode, Refresh::Full(_));
     let (history, mut verify) = match mode {
-        Refresh::Full(plan) => (plan, BTreeSet::new()),
+        Refresh::Full(plan) => (Some(plan), BTreeSet::new()),
         Refresh::Incremental(paths) => (None, paths),
     };
+    let full = history.is_some();
     let seeded = get_meta(baseline.conn(), "aux_fingerprint")?.is_some();
     let expected = pending_findings(baseline.conn())?;
     verify.extend(expected.keys().cloned());
-    let prepared = Prepared::new(repo, baseline.conn(), ex, &verify, full)?;
+    let prepared = Prepared::new(repo, baseline.conn(), ex, full)?;
     if prepared.unchanged() {
         return prepared.current(baseline.conn());
     }
@@ -138,29 +138,25 @@ pub(crate) fn sync_tracking_changes(
             bail!("pending findings changed during preparation; retry sync");
         }
         let (mut report, scan, changed) = prepared.apply(repo, tx, &mut verify)?;
-        if full {
-            if let Some(plan) = history {
-                if !plan.publish(repo, tx)? {
-                    bail!("history changed during rebuild; retry sync");
-                }
-            } else {
-                crate::history::clear_history(tx)?;
+        if let Some(plan) = history {
+            if !plan.publish(repo, tx)? {
+                bail!("history changed during rebuild; retry sync");
             }
             report.notes = index_notes(tx)?;
-        }
-        if (changed.is_empty() && !full) || (!seeded && verify.is_empty()) {
-            scan.verify(repo)?;
-            return Ok((report, scan));
         }
         if seeded {
             verify.extend(changed.iter().cloned());
         }
+        if verify.is_empty() && !(seeded && full) {
+            scan.verify(repo)?;
+            return Ok((report, scan));
+        }
         let paths: Vec<_> = verify.into_iter().collect();
-        let after = analyze_working_tree_paths(repo, tx, ex, &paths)?;
+        let after = analyze_working_tree_paths(repo, tx, ex, &paths, None, &[])?;
         let mut before = if after.is_empty() {
             Vec::new()
         } else {
-            analyze_working_tree_paths(repo, baseline.conn(), ex, &paths)?
+            analyze_working_tree_paths(repo, baseline.conn(), ex, &paths, None, &[])?
         };
         let mut outstanding = HashMap::new();
         for (path, ids) in &pending {
@@ -206,6 +202,7 @@ pub(crate) fn sync_tracking_changes(
         receipts
             .retain(|path, _| pending.contains_key(path) && changed.binary_search(path).is_err());
         crate::store::save_finding_receipts(tx, &receipts)?;
+        crate::store::retire_resolved_deliveries(tx, &expected, &pending)?;
         if pending.is_empty() {
             delete_meta(tx, PENDING_FINDINGS_KEY)?;
         } else {
@@ -248,6 +245,7 @@ fn read_extractor_identity() -> Result<String> {
 pub fn index_notes(conn: &Connection) -> Result<Vec<String>> {
     [
         "rust_note",
+        "rust_recursion_note",
         "js_note",
         "jest_note",
         "npm_note",
@@ -258,4 +256,67 @@ pub fn index_notes(conn: &Connection) -> Result<Vec<String>> {
     .iter()
     .filter_map(|k| get_meta(conn, k).transpose())
     .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Refresh, acquire_sync_lock, rebuild, sync_tracking_changes};
+    use crate::{history, lang::Extractors, repo::Repo, store::Store};
+    use anyhow::{Context, Result, bail};
+
+    #[test]
+    fn inventory_rebuild_rejects_first_commit_after_preparation() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let _git = gix::init(root)?;
+        std::fs::write(root.join(".codemap.toml"), "exclude = []")?;
+        let entry = root.join("entry.ts");
+        std::fs::write(&entry, "export const original = 1;")?;
+        let repo = Repo::require(root)?;
+        let mut store = Store::open(&repo.db_path)?;
+        let ex = Extractors::new()?;
+        rebuild(&repo, &mut store, &ex)?;
+        std::fs::write(&entry, "export const replacement = 2;")?;
+        {
+            let lock = acquire_sync_lock(&repo)?;
+            let _history_lock = history::lock_history(&repo)?;
+            let history =
+                history::prepare(&repo, store.conn(), true)?.context("missing unborn plan")?;
+            for args in [&["add", "entry.ts"][..], &["commit", "-qm", "first"]] {
+                let output = std::process::Command::new("git")
+                    .current_dir(root)
+                    .env_clear()
+                    .env("PATH", std::env::var_os("PATH").context("missing PATH")?)
+                    .env("HOME", root)
+                    .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                    .env("GIT_CONFIG_NOSYSTEM", "1")
+                    .args([
+                        "-c",
+                        "user.name=Test",
+                        "-c",
+                        "user.email=test@example.invalid",
+                    ])
+                    .args(args)
+                    .output()?;
+                assert!(output.status.success(), "{output:?}");
+            }
+            match sync_tracking_changes(&repo, &mut store, &ex, &lock, Refresh::Full(&history)) {
+                Err(e) if e.to_string().contains("history changed during rebuild") => {}
+                _ => bail!("published an obsolete empty history after the first commit"),
+            }
+        }
+        let snapshot = Store::open_snapshot(&repo.db_path)?;
+        let symbol = |view: &Store| -> Result<String> {
+            Ok(view
+                .conn()
+                .query_row("SELECT name FROM symbols", [], |r| r.get(0))?)
+        };
+        assert_eq!(symbol(&snapshot)?, "original");
+        assert_eq!(history::revisions(snapshot.conn(), "entry.ts")?, 0);
+        let (_, report) = rebuild(&repo, &mut store, &ex)?;
+        assert_eq!(report.commits, 1);
+        assert_eq!(history::revisions(store.conn(), "entry.ts")?, 1);
+        assert_eq!(symbol(&store)?, "replacement");
+        Ok(())
+    }
 }

@@ -16,6 +16,8 @@ codemap reports hotspots, main developers, logical coupling and code owners. Eac
 
 ### History
 
+- Reuse counts only while the shallow boundary commits and effective mailmap entries are unchanged. Recheck both inputs with HEAD and the counting parameters before publishing a prepared history update.
+
 - History is measured as code-maat measures it: non-merge commits on HEAD's history, authors through `.mailmap` (`%aN`), revisions per file, the main developer by revisions (`main-dev-by-revs`), and logical coupling (`coupling`) over commits with at most `max_changeset_size` files. The coupling degree is shared revisions over the pair's average revisions, truncated to a whole percent. `min_revs` is compared with the unrounded average.
 - `codemap init` writes code-maat's documented coupling defaults: `--min-revs 5 --min-shared-revs 5 --min-coupling 30 --max-coupling 100 --max-changeset-size 30`.
 - A pure `git mv` moves the history of a file to its new path without counting the mover as an author, unless the contents also changed. Commits are processed oldest first, and simultaneous same-commit renames (including swaps and chains) are applied atomically per commit in both in-memory `Counts` (using `authors_by_path` and `neighbors` adjacency indexes for $O(\deg)$ renames) and SQLite (`migrate_sqlite_renames`).

@@ -24,6 +24,7 @@ fn npm_packages_from_rels(
     root: &Path,
     mut rels: Vec<&str>,
     jest_config_files: &[&str],
+    fs: &impl oxc_resolver::FileSystem,
 ) -> NpmPackages {
     rels.sort_by(|a, b| {
         a.matches('/')
@@ -44,7 +45,7 @@ fn npm_packages_from_rels(
     }
     for rel in rels {
         let abs = root.join(rel);
-        let raw = match std::fs::read_to_string(&abs) {
+        let raw = match fs.read_to_string(&abs) {
             Ok(raw) => raw,
             Err(e) => {
                 out.errors.push(format!("{rel}: {e}"));
@@ -182,19 +183,51 @@ pub(super) fn npm_packages(
         .map(|m| m.rel.as_str())
         .collect();
     let cfgs: Vec<&str> = jest_configs.iter().map(|c| c.rel.as_str()).collect();
-    npm_packages_from_rels(root, rels, &cfgs)
+    npm_packages_from_rels(root, rels, &cfgs, &oxc_resolver::FileSystemOs)
+}
+
+fn package_paths(conn: &Connection) -> Result<BTreeSet<String>> {
+    Ok(conn
+        .prepare(
+            "SELECT path FROM files WHERE path = 'package.json' OR path LIKE '%/package.json'",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 pub(crate) fn build_js_workspaces_from_db(
     root: &Path,
     conn: &Connection,
 ) -> Result<HashMap<String, js::WorkspacePkg>> {
-    let rels: Vec<String> = conn
-        .prepare("SELECT path FROM files WHERE path = 'package.json' OR path LIKE '%/package.json' ORDER BY path")?
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    let refs: Vec<&str> = rels.iter().map(String::as_str).collect();
-    Ok(npm_packages_from_rels(root, refs, &[]).workspaces)
+    let rels = package_paths(conn)?;
+    let refs = rels.iter().map(String::as_str).collect();
+    Ok(npm_packages_from_rels(root, refs, &[], &oxc_resolver::FileSystemOs).workspaces)
+}
+
+pub(crate) fn proposed_js_workspaces(
+    root: &Path,
+    conn: &Connection,
+    visible: &std::collections::HashSet<String>,
+    removed: &std::collections::HashSet<String>,
+    fs: &js::OverlayFs,
+) -> Result<HashMap<String, js::WorkspacePkg>> {
+    let mut rels = package_paths(conn)?;
+    rels.retain(|rel| !removed.contains(rel));
+    rels.extend(
+        visible
+            .iter()
+            .filter(|rel| Path::new(rel).ends_with("package.json"))
+            .cloned(),
+    );
+    let refs = rels.iter().map(String::as_str).collect();
+    let packages = npm_packages_from_rels(root, refs, &[], fs);
+    if !packages.errors.is_empty() {
+        anyhow::bail!(
+            "incomplete proposed workspace: {}",
+            packages.errors.join("; ")
+        );
+    }
+    Ok(packages.workspaces)
 }
 
 pub fn manifests_from_db(conn: &Connection) -> Result<Vec<Manifest>> {

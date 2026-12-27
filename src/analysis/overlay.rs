@@ -58,6 +58,13 @@ fn proposed_rust_imports_batch(
     }
     let mut out: HashMap<String, Vec<Import>> = HashMap::new();
     for edge in rust::link(&files, &all_files, &items, &crates, &cargo_manifest_dirs) {
+        if edge.is_recursive_module() {
+            anyhow::bail!(
+                "Rust module traversal incomplete: recursive module {} at line {}",
+                edge.import.specifier,
+                edge.import.line
+            );
+        }
         if let Some(rel) = id_to_rel.get(&edge.src) {
             out.entry(rel.clone()).or_default().push(edge.import);
         }
@@ -157,29 +164,10 @@ fn proposed_go_imports_batch(
 pub(super) fn resolve_imports(
     repo: &Repo,
     conn: &Connection,
-    proposed: &[(std::path::PathBuf, Vec<u8>)],
+    overlay_rels: &HashSet<String>,
     removed_rels: &HashSet<String>,
     extracted: &mut [(String, Lang, Extracted)],
 ) -> Result<()> {
-    let mut selection = crate::inventory::selection::Selection::new(repo)?;
-    let mut changed_rules = false;
-    for path in removed_rels {
-        changed_rules |= selection.overlay_rule(path, None)?;
-    }
-    let mut writes = HashSet::new();
-    for (abs, bytes) in proposed {
-        if let Some(rel) = repo.relative_or_uncreated(abs)? {
-            changed_rules |= selection.overlay_rule(&rel, Some(bytes))?;
-            writes.insert(rel);
-        }
-    }
-    let mut visible = HashSet::new();
-    for rel in &writes {
-        if selection.includes(rel)? {
-            visible.insert(rel.clone());
-        }
-    }
-    let overlay_rels = &visible;
     let mut rust_overlay = Vec::new();
     let mut py_overlay = Vec::new();
     let mut go_overlay = Vec::new();
@@ -226,11 +214,8 @@ pub(super) fn resolve_imports(
             } else {
                 let present = if removed_rels.contains(target) {
                     false
-                } else if writes.contains(target) {
-                    visible.contains(target)
-                } else if changed_rules {
-                    selection.includes(target)?
-                        && std::fs::symlink_metadata(repo.root.join(target))?.is_file()
+                } else if overlay_rels.contains(target) {
+                    true
                 } else {
                     indexed.query_row([target], |row| row.get::<_, bool>(0))?
                 };

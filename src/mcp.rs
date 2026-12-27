@@ -182,6 +182,11 @@ pub struct CheckEditsArgs {
     )]
     #[serde(default)]
     pub paths: Vec<String>,
+    #[schemars(
+        description = "Immutable git revision to compare the candidate work tree against instead of only uncommitted changes."
+    )]
+    #[serde(default)]
+    pub base: Option<String>,
     #[schemars(description = "Any path inside the target configured work tree.")]
     pub repo: Option<String>,
 }
@@ -542,6 +547,7 @@ impl CodeMap {
                 server.indexer.extractors(),
                 a.proposed_files,
                 &a.paths,
+                a.base.as_deref(),
             )
         });
         match task.await {

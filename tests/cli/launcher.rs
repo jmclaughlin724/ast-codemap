@@ -252,7 +252,26 @@ fn launcher_downloads_and_verifies_prebuilt_release_archive() -> Result<()> {
         bail!("launcher should cache downloaded binary under PLUGIN_DATA/bin/v{version}/codemap");
     }
 
+    let warm = run_launcher()?;
+    assert!(warm.status.success() && warm.stdout == ok.stdout);
+    assert_eq!(
+        std::fs::read_to_string(data.path().join("requests"))?,
+        "fetch\n"
+    );
     std::fs::remove_dir_all(data.path().join("bin"))?;
+    let archive_path = release.dir.path().join(archive);
+    let missing = release.dir.path().join("withheld");
+    std::fs::rename(&archive_path, &missing)?;
+    let failed = run_launcher()?;
+    assert!(!failed.status.success() && failed.stdout.is_empty());
+    assert!(String::from_utf8(failed.stderr)?.contains("release download failed"));
+    assert!(
+        !data
+            .path()
+            .join(format!("bin/v{version}/codemap"))
+            .try_exists()?
+    );
+    std::fs::rename(&missing, &archive_path)?;
     std::fs::write(&sums_path, format!("{}  {archive}\n", "0".repeat(64)))?;
     let bad = run_launcher()?;
     if bad.status.success() {
@@ -263,6 +282,78 @@ fn launcher_downloads_and_verifies_prebuilt_release_archive() -> Result<()> {
             "expected SHA-256 error on stderr, got: {}",
             String::from_utf8_lossy(&bad.stderr)
         );
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn launcher_charges_contention_to_the_transfer_deadline() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+
+    let plugin = TempDir::new()?;
+    let data = TempDir::new()?;
+    let launcher = std::env::current_dir()?.join("claude/ast-codemap/scripts/codemap");
+    let curl = plugin.path().join("curl");
+    std::fs::write(
+        &curl,
+        r#"#!/bin/sh
+printf '%s\n' "$@" >> "$PLUGIN_DATA/attempts"
+if mkdir "$PLUGIN_DATA/first"; then
+  sleep 2
+  exit 18
+fi
+exit 28
+"#,
+    )?;
+    std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755))?;
+    let run = |event: &str| -> Result<Output> {
+        Ok(Command::new(&launcher)
+            .args(["hook", event])
+            .env_clear()
+            .env("PATH", format!("{}:/usr/bin:/bin", plugin.path().display()))
+            .env("PLUGIN_DATA", data.path())
+            .env("CODEMAP_RELEASE_BASE_URL", "file:///unavailable")
+            .output()?)
+    };
+    let start = Instant::now();
+    std::thread::scope(|scope| -> Result<()> {
+        let interrupted = scope.spawn(|| run("pre-edit"));
+        while !data.path().join("first").try_exists()? {
+            if start.elapsed() > Duration::from_secs(4) {
+                bail!("first transfer never started");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let delayed = run("pre-compact")?;
+        for out in [
+            interrupted
+                .join()
+                .map_err(|_| anyhow::anyhow!("launcher thread failed"))??,
+            delayed,
+        ] {
+            assert!(!out.status.success() && out.stdout.is_empty());
+            assert!(String::from_utf8(out.stderr)?.contains("was not downloaded"));
+        }
+        Ok(())
+    })?;
+    let log = std::fs::read_to_string(data.path().join("attempts"))?;
+    let args = log.lines().collect::<Vec<_>>();
+    let budgets = args
+        .windows(2)
+        .filter(|pair| pair[0] == "--max-time")
+        .map(|pair| pair[1].parse::<u64>())
+        .collect::<Result<Vec<_>, _>>()?;
+    assert!(matches!(budgets.as_slice(), [1..=12, 1..=6]), "{log}");
+    for flag in ["--parallel", "--fail-early"] {
+        assert_eq!(args.iter().filter(|arg| **arg == flag).count(), 2, "{log}");
+    }
+    let dir = data
+        .path()
+        .join(format!("bin/v{}", env!("CARGO_PKG_VERSION")));
+    for entry in std::fs::read_dir(dir)? {
+        assert_eq!(entry?.file_name(), ".download.lock");
     }
     Ok(())
 }

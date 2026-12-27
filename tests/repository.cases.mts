@@ -21,6 +21,9 @@ import mcp from "../schemas/manifests/agent-plugins-mcp.schema.json" with { type
 import antigravityPlugin from "../schemas/manifests/antigravity-plugin.schema.json" with { type: "json" };
 import glama from "../schemas/manifests/glama-server.schema.json" with { type: "json" };
 
+const shellScope = {
+  any: [{ kind: "subshell" }, { kind: "command_substitution" }, { kind: "process_substitution" }],
+};
 const npmCalls = JSON.stringify({
   id: "npm-commands",
   language: "Bash",
@@ -28,21 +31,101 @@ const npmCalls = JSON.stringify({
   rule: {
     any: [
       { kind: "ERROR" },
+      { ...shellScope, pattern: "$SCOPE" },
       {
         kind: "command",
-        has: { field: "name", regex: "^npm$" },
-        any: [{ pattern: "npm $$$ARGS" }, { pattern: "$UNRESOLVED" }],
+        has: { field: "name", pattern: "$BIN" },
+        all: [
+          { any: [{ pattern: "$FIRST $$$ARGS" }, { pattern: "$FIRST" }] },
+          {
+            any: [
+              {
+                inside: {
+                  stopBy: shellScope,
+                  not: {
+                    any: [
+                      shellScope,
+                      { kind: "program" },
+                      { kind: "list", pattern: "$LEFT && $RIGHT" },
+                    ],
+                  },
+                  pattern: "$UNSAFE",
+                },
+              },
+              { pattern: "$SIMPLE" },
+            ],
+          },
+        ],
       },
-      { kind: "command", has: { field: "name", regex: "^(cd|pushd|popd)$" }, pattern: "$CHANGE" },
     ],
   },
 });
 
+function unquote(text: string) {
+  const quote = text.at(0);
+  return (quote === "'" || quote === '"') && text.endsWith(quote) ? text.slice(1, -1) : text;
+}
+
 function argument(node: unknown): string {
   ok(node && typeof node === "object" && "text" in node && typeof node.text === "string");
   const { text } = node;
-  const quote = text.at(0);
-  return (quote === "'" || quote === '"') && text.endsWith(quote) ? text.slice(1, -1) : text;
+  return text.startsWith("--prefix=")
+    ? `--prefix=${unquote(text.slice("--prefix=".length))}`
+    : unquote(text);
+}
+
+function shellCommand(words: string[], context: string) {
+  let command = words.shift();
+  while (
+    command === "env" ||
+    command?.endsWith("/env") ||
+    command === "command" ||
+    command === "exec"
+  ) {
+    if (command === "command" && words[0] === "-p") words.shift();
+    if (command === "command" && (words[0] === "-v" || words[0] === "-V")) return undefined;
+    if (command === "env" || command.endsWith("/env")) {
+      if (words[0] === "-i" || words[0] === "--ignore-environment") words.shift();
+      if (words[0] === "--") words.shift();
+      while (words[0]?.includes("=") && !words[0].startsWith("-")) words.shift();
+    }
+    if (words[0] === "--") words.shift();
+    command = words.shift();
+    ok(
+      !command?.startsWith("-") && !command?.includes("$") && !command?.includes("`"),
+      `Unsupported wrapper in ${context}`,
+    );
+  }
+  return command;
+}
+
+function checkNpm(args: string[], directory: string, context: string) {
+  const { positionals, values } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: {
+      prefix: { type: "string", multiple: true },
+      silent: { type: "boolean", short: "s" },
+      loglevel: { type: "string" },
+      "no-save": { type: "boolean" },
+    },
+  });
+  const [verb, name] = positionals;
+  const prefix = values.prefix?.[0] ?? ".";
+  ok(
+    (values.prefix?.length ?? 0) <= 1 && staticDirectory(prefix),
+    `Unresolved package directory in ${context}`,
+  );
+  const location = relative(process.cwd(), resolve(directory, prefix));
+  const owner = location === "schemas" ? schemaPackage : location === "" ? rootPackage : undefined;
+  ok(owner, `Unknown package directory in ${context}`);
+  if (verb === "ci" || verb === "install") return;
+  ok(verb === "run" || verb === "run-script", `Unsupported npm command in ${context}`);
+  ok(name && Object.hasOwn(owner.scripts, name), `Undeclared npm script in ${context}`);
+}
+
+function staticDirectory(value: string) {
+  return value.length > 0 && !value.includes("$") && !value.includes("`") && !value.startsWith("~");
 }
 
 function checkCommands(source: string, input: string, directory: string) {
@@ -59,50 +142,66 @@ function checkCommands(source: string, input: string, directory: string) {
     ),
   );
   ok(Array.isArray(matches), source);
-  let changedDirectory = false;
+  const scopes: { end: number; directory: string | undefined }[] = [
+    { end: Infinity, directory: staticDirectory(directory) ? directory : undefined },
+  ];
   for (const match of matches) {
     const item: unknown = match;
     ok(
-      item && typeof item === "object" && "metaVariables" in item,
+      item && typeof item === "object" && "metaVariables" in item && "range" in item,
       `${source}: unresolved shell syntax`,
     );
-    const meta = item.metaVariables;
+    const { range, metaVariables: meta } = item;
+    ok(range && typeof range === "object" && "byteOffset" in range, source);
+    const bounds = range.byteOffset;
+    ok(
+      bounds &&
+        typeof bounds === "object" &&
+        "start" in bounds &&
+        typeof bounds.start === "number" &&
+        "end" in bounds &&
+        typeof bounds.end === "number",
+      source,
+    );
+    while (bounds.start >= (scopes.at(-1)?.end ?? Infinity)) scopes.pop();
+    const scope = scopes.at(-1);
+    ok(scope && bounds.end <= scope.end, source);
     ok(meta && typeof meta === "object" && "single" in meta && "multi" in meta, source);
-    if (meta.single && typeof meta.single === "object" && "CHANGE" in meta.single) {
-      changedDirectory = true;
+    const { single, multi } = meta;
+    ok(single && typeof single === "object" && multi && typeof multi === "object", source);
+    if ("SCOPE" in single) {
+      scopes.push({ end: bounds.end, directory: scope.directory });
       continue;
     }
     const context = `${source}: ${argument(item)}`;
-    ok(
-      meta.multi &&
-        typeof meta.multi === "object" &&
-        "ARGS" in meta.multi &&
-        Array.isArray(meta.multi.ARGS),
-      `Unresolved command in ${context}`,
-    );
-    const args = meta.multi.ARGS.map(argument);
-    const { positionals, values } = parseArgs({
-      args,
-      allowPositionals: true,
-      options: {
-        prefix: { type: "string" },
-        silent: { type: "boolean", short: "s" },
-        loglevel: { type: "string" },
-        "no-save": { type: "boolean" },
-      },
-    });
-    const [verb, name] = positionals;
-    if (verb === "ci" || verb === "install") continue;
-    ok(verb === "run" || verb === "run-script", `Unsupported npm command in ${context}`);
-    ok(
-      !changedDirectory && !directory.includes("$") && !values.prefix?.includes("$"),
-      `Unresolved package directory in ${context}`,
-    );
-    const location = relative(process.cwd(), resolve(directory, values.prefix ?? "."));
-    const owner =
-      location === "schemas" ? schemaPackage : location === "" ? rootPackage : undefined;
-    ok(owner, `Unknown package directory in ${context}`);
-    ok(name && Object.hasOwn(owner.scripts, name), `Undeclared npm script in ${context}`);
+    ok("BIN" in single && "FIRST" in single, context);
+    const words = [argument(single.FIRST)];
+    if ("ARGS" in multi) {
+      ok(Array.isArray(multi.ARGS), context);
+      words.push(...multi.ARGS.map(argument));
+    }
+    const index = words.indexOf(argument(single.BIN));
+    ok(index >= 0, `Unresolved command in ${context}`);
+    const args = words.slice(index);
+    const command = shellCommand(args, context);
+    if (command === "npm" || command?.endsWith("/npm")) {
+      ok(scope.directory, `Unresolved package directory in ${context}`);
+      checkNpm(args, scope.directory, context);
+    }
+    if (command === "cd" || command === "pushd" || command === "popd") {
+      if (args[0] === "--") args.shift();
+      const [target] = args;
+      scope.directory =
+        scope.directory &&
+        command === "cd" &&
+        !("UNSAFE" in single) &&
+        args.length === 1 &&
+        target &&
+        staticDirectory(target) &&
+        !target.startsWith("-")
+          ? resolve(scope.directory, target)
+          : undefined;
+    }
   }
 }
 
@@ -207,6 +306,72 @@ jobs:
     { message: "Invalid shell unit: fixture: sample step 1" },
   );
   throws(() => checkWorkflow("fixture", "jobs: ["), { code: "ERR_ASSERTION" });
+});
+
+void test("npm wrappers resolve the command, not its printed arguments", () => {
+  checkWorkflow(
+    "fixture",
+    `jobs:
+  wrapped:
+    steps:
+      - run: |
+          command -v npm
+          command -V npm
+          env echo npm run absent
+          command npmx run absent
+          printf 'exec npm run absent'
+          # command npm run absent
+          command -- env MODE=test npm --prefix="schemas" run generate
+          env -- npm run lint -- --prefix schemas
+          /usr/bin/env -i MODE=test npm run-script --prefix schemas generate
+          command -p npm run lint
+          exec npm --prefix schemas run-script generate`,
+  );
+  for (const command of [
+    "env MODE=test npm run missing",
+    "command npm --prefix schemas run lint",
+    "exec npm run generate",
+    'command env MODE="one two" npm run-script missing',
+    "MODE=test npm run missing",
+    'env npm --prefix "$where" run lint',
+    "env -C schemas npm run lint",
+    "env -S 'npm run missing'",
+    "exec npm run-script",
+    "exec npm --prefix=schemas --prefix=. run lint",
+    'exec "$runner" run lint',
+    "command npm exec missing",
+    "env MODE=test /usr/bin/npm run missing",
+    "command npm --prefix='schemas' run-script lint",
+  ])
+    throws(() => checkCommands("fixture", command, "."), { code: "ERR_ASSERTION" }, command);
+});
+
+void test("npm directory changes stay within the Bash scope", () => {
+  checkWorkflow(
+    "fixture",
+    `jobs:
+  scoped:
+    steps:
+      - run: |
+          (cd schemas && npm run generate)
+          (cd "$fixture" && unrelated init)
+          printf 'é %s' "$(cd schemas && npm run generate)"
+          npm run lint
+          (cd schemas && (cd .. && command npm run lint) && npm run generate)
+          npm run lint
+      - run: cd schemas && env MODE=test npm --prefix .. run lint
+      - run: npm run lint`,
+  );
+  for (const command of [
+    "(cd schemas && npm run lint)",
+    "(cd schemas && npm run generate); npm run generate",
+    "cd schemas && command npm run lint",
+    'cd "$where" && npm run generate',
+    "pushd schemas; npm run generate",
+    "if true; then cd schemas; fi; npm run generate",
+    "cd schemas || npm run generate",
+  ])
+    throws(() => checkCommands("fixture", command, "."), { code: "ERR_ASSERTION" }, command);
 });
 
 function json(path: string): unknown {

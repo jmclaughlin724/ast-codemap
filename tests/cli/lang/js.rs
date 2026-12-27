@@ -14,6 +14,90 @@ use codemap::render::ProjectInfo;
 use codemap::render::UnresolvedImport;
 
 #[test]
+fn reexport_impact_matches_consumed_and_exposed_names() -> Result<()> {
+    for (rename, import, other) in [
+        ("{ A as B }", "{ B }", "{ A }"),
+        ("{ A as default }", "B", "{ A }"),
+        ("*", "{ A }", "{ Z }"),
+    ] {
+        let f = Fixture::new()?;
+        f.init()?;
+        f.write("owner.ts", "export const A = 1;")?;
+        f.write("first.ts", "export { A } from './owner';")?;
+        f.write("second.ts", &format!("export {rename} from './first';"))?;
+        f.write("user.ts", &format!("import {import} from './second';"))?;
+        f.write("other.ts", &format!("import {other} from './second';"))?;
+        f.write("unused.ts", "export { Z } from './first';")?;
+        let impact = || f.json::<Impact>(&["impact", "owner.ts"]);
+        let reached = impact()?;
+        let names: Vec<_> = reached.dependents.iter().map(|d| d.path.as_str()).collect();
+        assert!(names.contains(&"user.ts"), "{rename}: {names:?}");
+        assert!(!names.contains(&"unused.ts"));
+        if rename != "*" {
+            assert!(!names.contains(&"other.ts"));
+        }
+        f.json::<crate::support::IndexOutput>(&["index", "--full"])?;
+        assert_eq!(impact()?, reached);
+    }
+    Ok(())
+}
+
+#[test]
+fn jsx_composition_matches_proposed_and_persisted_alias_diagnostics() -> Result<()> {
+    use codemap::hooks::policy::ProposedFileArg;
+
+    let f = Fixture::new()?;
+    f.init()?;
+    let path = "button.tsx";
+    for (body, allowed) in [
+        (
+            "export function Button(p) { return p.hidden ? null : <Base data-slot='button' {...p} />; }",
+            true,
+        ),
+        (
+            "export const { name: Button } = p => <Base {...p} />;",
+            false,
+        ),
+        (
+            "export function Button({disabled, children}) { return <Base disabled={disabled}>{children}</Base>; }",
+            true,
+        ),
+        (
+            "export function Button(p) { return <Base disabled={other.disabled} />; }",
+            false,
+        ),
+    ] {
+        let source = format!("import {{ Button as Base }} from 'external-controls';\n{body}");
+        let request = serde_json::to_string(&[ProposedFileArg::Write {
+            path: path.into(),
+            content: source.clone(),
+        }])?;
+        let proposed = f.codemap(&["check", "--json", "--stdin-json"], &request)?;
+        f.write(path, &source)?;
+        let checked = f.codemap(&["check", "--json", path], "")?;
+        for response in [proposed, checked] {
+            let report: serde_json::Value = serde_json::from_slice(&response.stdout)?;
+            assert_eq!(response.status.success(), allowed, "{source}: {report}");
+            assert_eq!(report["ok"], allowed, "{source}: {report}");
+            if !allowed {
+                assert_eq!(report["diagnostics"][0]["code"], "codemap/alias");
+            }
+        }
+        let report: Diagnostics = f.json(&["diagnostics"])?;
+        assert!(
+            report.page.coverage_complete && !report.truncated && report.parse_errors.is_empty()
+        );
+        assert_eq!(report.indirections.len(), usize::from(!allowed), "{source}");
+        if let Some(finding) = report.indirections.first() {
+            assert_eq!(finding.path, path);
+            assert_eq!(finding.kind, "alias");
+            assert_eq!(finding.name, "Button");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn typescript_diagnostics_distinguish_load_time_cycles_boundaries_and_unresolved_imports()
 -> Result<()> {
     let f = typescript()?;

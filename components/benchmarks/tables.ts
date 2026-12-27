@@ -6,6 +6,7 @@ import type {
 } from "../../schemas/reports/headless-agent-benchmarks.schema.ts";
 import {
   agentRuns,
+  callSummary,
   gradedByOracle,
   oracleRecallPct,
   taskRuns,
@@ -64,13 +65,11 @@ function recallText(without: number | undefined, withCodemap: number | undefined
 function aggregateTurns(agent: AgentBenchSummary, runs: CompleteRuns[]): string {
   const aggregate = agent.aggregate;
   const turns = `${COUNT.format(aggregate.default_turns)} → ${COUNT.format(aggregate.codemap_turns)} turns`;
-  const calls = pairTotal(runs, (run) => run.tool_calls);
   const spills = pairTotal(runs, (run) => run.spillovers);
-  const details = [
-    ...(calls === undefined ? [] : [`${pairText(calls, (value) => COUNT.format(value))} calls`]),
-    ...(spills === undefined ? [] : [`${pairText(spills, (value) => COUNT.format(value))} spills`]),
-  ];
-  return details.length === 0 ? turns : `${turns} (${details.join(", ")})`;
+  const details = [callSummary(runs)];
+  if (spills !== undefined)
+    details.push(`${pairText(spills, (value) => COUNT.format(value))} spills`);
+  return `${turns} (${details.join(", ")})`;
 }
 
 export interface AgentSummaryRow {

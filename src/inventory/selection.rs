@@ -164,7 +164,29 @@ impl<'a> Selection<'a> {
         Ok(())
     }
 
-    pub(crate) fn overlay_rule(&mut self, rel: &str, bytes: Option<&[u8]>) -> Result<bool> {
+    pub(crate) fn apply_rules<'b>(
+        &mut self,
+        removed: impl Iterator<Item = &'b str>,
+        proposed: impl Iterator<Item = (&'b str, &'b [u8])>,
+    ) -> Result<std::collections::BTreeSet<PathBuf>> {
+        let mut roots = std::collections::BTreeSet::new();
+        for (rel, bytes) in removed
+            .map(|rel| (rel, None))
+            .chain(proposed.map(|(rel, data)| (rel, Some(data))))
+        {
+            if self.overlay_rule(rel, bytes)? {
+                roots.insert(
+                    Path::new(rel)
+                        .parent()
+                        .context("missing rule parent")?
+                        .to_owned(),
+                );
+            }
+        }
+        Ok(roots)
+    }
+
+    fn overlay_rule(&mut self, rel: &str, bytes: Option<&[u8]>) -> Result<bool> {
         let path = self.root.join(rel);
         let git = match path.file_name().and_then(|name| name.to_str()) {
             Some(".ignore") => false,
@@ -196,6 +218,39 @@ impl<'a> Selection<'a> {
     }
 
     pub(crate) fn includes(&mut self, relative: &str) -> Result<bool> {
+        self.includes_entry(relative, false)
+    }
+
+    pub(crate) fn visible_files(&mut self, base: &Path) -> Result<Vec<String>> {
+        let mut files = Vec::new();
+        let mut dirs = vec![self.root.join(base)];
+        while let Some(dir) = dirs.pop() {
+            if !dir.try_exists()? {
+                continue;
+            }
+            if !std::fs::symlink_metadata(&dir)?.is_dir() {
+                bail!("invalid rule directory: {}", dir.display());
+            }
+            for entry in std::fs::read_dir(&dir)? {
+                let entry = entry?;
+                let path = entry.path();
+                let kind = entry.file_type()?;
+                let rel = crate::repo::rel_string(path.strip_prefix(self.root)?)
+                    .with_context(|| format!("invalid inventory path {}", path.display()))?;
+                if !self.includes_entry(&rel, kind.is_dir())? {
+                    continue;
+                }
+                if kind.is_dir() {
+                    dirs.push(path);
+                } else if kind.is_file() {
+                    files.push(rel);
+                }
+            }
+        }
+        Ok(files)
+    }
+
+    fn includes_entry(&mut self, relative: &str, is_dir: bool) -> Result<bool> {
         let mut dir = self.root.to_owned();
         let mut parts = Path::new(relative).components().peekable();
         while let Some(part) = parts.next() {
@@ -207,7 +262,7 @@ impl<'a> Selection<'a> {
             }
             self.visit(&dir)?;
             let path = dir.join(name);
-            let directory = parts.peek().is_some();
+            let directory = is_dir || parts.peek().is_some();
             let overridden = self.exclusions.matched(&path, directory);
             if overridden.is_ignore()
                 || (overridden.is_none() && self.ignored(&dir, &path, directory))

@@ -18,6 +18,13 @@ fn removal_selection_checks_the_final_overlay_in_every_host() -> Result<()> {
     )?;
     f.write("pkg/provider.ts", "export const v = 4;")?;
     f.write("pkg-2/unused.ts", "export const other = 1;")?;
+    f.write("tree/api.ts", "export const endpoint = 1;")?;
+    f.write("tree/clients/user.ts", "import '../api';")?;
+    f.write("resource.ts", "export const asset = 1;")?;
+    f.write("migrate/entry.ts", "import '../resource';")?;
+    f.write("excluded/.ignore", "ignored.ts\n")?;
+    f.write("excluded/ignored.ts", "import './not-present';")?;
+    f.write(".ignore", "container/hidden/\n")?;
     f.write(
         "nested/lib/item.ts",
         "import './data.json'; export const item = 3;",
@@ -41,8 +48,57 @@ fn removal_selection_checks_the_final_overlay_in_every_host() -> Result<()> {
     for host in ["claude", "codex", "antigravity", "hermes"] {
         for (step, (command, expected)) in [
             ("pwd", false),
+            ("rm tree/api.ts tree/clients", true),
+            ("rm -r tree/api.ts tree/clients", false),
+            ("unlink tree/clients", true),
+            ("git rm --cached tree/clients/user.ts && git rm -r tree", true),
+            ("git rm --cached tree/clients/user.ts && git rm -rn tree", false),
+            ("git rm -n --cached tree/clients/user.ts && git rm -r tree", false),
+            ("git add pkg/local.ts && git rm -r pkg", true),
+            ("rm src/value.ts; false && rm caller.ts", true),
+            ("rm src/value.ts && rm absent.ts && rm caller.ts", true),
+            ("rm src/value.ts; rm && rm caller.ts", true),
+            ("rm src/value.ts; mv && rm caller.ts", true),
+            ("rm src/value.ts; mkdir absent/sub && rm caller.ts", true),
+            ("rm src/value.ts; mkdir -p absent/sub && rm caller.ts", false),
+            ("rm src/value.ts; cd absent && rm ../caller.ts", true),
+            ("cd absent; rm src/value.ts", true),
+            ("cd absent && rm src/value.ts", false),
+            ("cd \"$where\" && pwd", false),
+            ("rm src/value.ts; cd \"$where\" && rm caller.ts", true),
+            ("cd \"$where\"; rm src-2/unused.ts", true),
+            ("rm src/value.ts && rm -f absent.ts && rm caller.ts", false),
+            ("rm src/value.ts && mv absent.ts another.ts && rm caller.ts", true),
+            ("mv ignored/opaque.ts visible.ts", true),
+            (r#"python3 -c "import os; os.unlink('src/value.ts')""#, true),
+            ("false && rm caller.ts; mv src/value.ts replacement.ts", true),
+            ("rm src/value.ts && false && echo 'export const value = 3;' > src/value.ts", true),
+            ("rm src/value.ts; test -f absent && rm caller.ts", true),
+            ("false && rm src/value.ts", false),
+            ("! false && rm src/value.ts", true),
+            ("! true || rm src/value.ts", true),
+            ("! true && rm src/value.ts", false),
+            ("rm src/value.ts; [ -f absent ] && rm caller.ts", true),
+            ("echo '{broken' > .ignore", true),
+            (r#"python3 -c "from pathlib import Path; p=Path('src/value.ts'); p.rename('other.ts')""#, true),
+            (r#"python3 -c "from pathlib import Path; p=Path('src/value.ts'); p.unlink()""#, true),
+            (r#"python3 -c "print('ab'.replace('src/value.ts','unused.ts'))""#, false),
+            ("true && rm src/value.ts", true),
+            ("(false && rm caller.ts); rm src/value.ts", true),
+            ("mv src-2 temp && mv caller.ts temp", true),
+            ("mkdir output && mv caller.ts output", true),
+            ("mv migrate container/hidden && rm .ignore", true),
+            ("rm .ignore && mv migrate container/hidden", true),
+            ("mv excluded renamed", false),
+            ("echo 'src/value.ts' > .ignore", true),
+            (r#"python3 -c "from pathlib import Path; dst='else.ts'; Path('src/value.ts').rename(dst)""#, true),
+            (r#"python3 -c "from pathlib import Path; Path('src/value.ts').replace('else.ts')""#, true),
+            (r#"python3 -c "from pathlib import Path; Path('src-2/unused.ts').rename('other.ts')""#, false),
             ("rm src/value.ts", true),
             ("unlink ./src/value.ts", true),
+            ("rm src/VALUE.ts", root.join("src/VALUE.ts").try_exists()?),
+            ("echo 'export const value = 2;' > src/value.ts && rm src-2/../src/value.ts", true),
+            ("cd src && rm ./value.ts", true),
             ("rm -rf -- src", true),
             ("rm -r src-2 src", true),
             ("git rm -r -- src", true),

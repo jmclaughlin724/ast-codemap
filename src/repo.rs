@@ -139,6 +139,37 @@ pub fn anchor_server_cwd() -> Result<()> {
         .with_context(|| format!("anchoring working directory to {}", dir.display()))
 }
 
+pub(crate) fn entry_path(path: &Path) -> Result<PathBuf> {
+    let mut current = path;
+    let mut missing = Vec::new();
+    let mut resolved = loop {
+        match fs::symlink_metadata(current) {
+            Ok(meta) if missing.is_empty() && meta.is_symlink() => {
+                let parent = current.parent().context("missing link parent")?;
+                let name = current.file_name().context("missing link name")?;
+                break dunce::canonicalize(parent)?.join(name);
+            }
+            Ok(_) => {
+                break dunce::canonicalize(current)
+                    .with_context(|| format!("resolving {}", current.display()))?;
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                missing.push(
+                    current
+                        .file_name()
+                        .with_context(|| format!("unresolved path {}", path.display()))?,
+                );
+                current = current.parent().context("missing parent directory")?;
+            }
+            Err(error) => {
+                return Err(error).with_context(|| format!("resolving {}", current.display()));
+            }
+        }
+    };
+    resolved.extend(missing.into_iter().rev());
+    Ok(resolved)
+}
+
 impl Repo {
     pub fn require(start: &Path) -> Result<Repo> {
         Self::discover(start)?.ok_or_else(|| {
@@ -184,41 +215,20 @@ impl Repo {
     }
 
     pub fn relative(&self, abs: &Path) -> Result<Option<String>> {
-        let (Some(parent), Some(name)) = (abs.parent(), abs.file_name()) else {
+        let Some(parent) = abs.parent() else {
             return Ok(None);
         };
-        let canonical = match dunce::canonicalize(parent) {
-            Ok(dir) => dir.join(name),
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(error) => {
-                return Err(error).with_context(|| format!("resolving {}", parent.display()));
-            }
-        };
-        Ok(canonical.strip_prefix(&self.root).ok().and_then(rel_string))
+        if !parent.try_exists()? {
+            return Ok(None);
+        }
+        self.relative_or_uncreated(abs)
     }
 
     pub fn relative_or_uncreated(&self, abs: &Path) -> Result<Option<String>> {
-        if let Some(rel) = self.relative(abs)? {
-            return Ok(Some(rel));
-        }
-        let mut cur = abs;
-        let mut tail: Vec<&std::ffi::OsStr> = Vec::new();
-        while !cur
-            .try_exists()
-            .with_context(|| format!("checking {}", cur.display()))?
-        {
-            let (Some(name), Some(parent)) = (cur.file_name(), cur.parent()) else {
-                return Ok(None);
-            };
-            tail.push(name);
-            cur = parent;
-        }
-        let mut canonical =
-            dunce::canonicalize(cur).with_context(|| format!("resolving {}", cur.display()))?;
-        for seg in tail.into_iter().rev() {
-            canonical.push(seg);
-        }
-        Ok(canonical.strip_prefix(&self.root).ok().and_then(rel_string))
+        Ok(entry_path(abs)?
+            .strip_prefix(&self.root)
+            .ok()
+            .and_then(rel_string))
     }
 
     pub fn open_git(&self) -> Result<Option<gix::Repository>> {

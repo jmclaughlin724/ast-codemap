@@ -54,8 +54,12 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Workspace tests
         run: cargo test --workspace --locked
+      - name: Verify the Rust benchmark report schema
+        run: cargo test --locked --example agent_vs_codemap
       - name: Install npm dependencies
-        run: npm ci
+        run: |
+          npm ci
+          npm --prefix schemas ci
       - name: Verify plugin manifests and generated types
         run: npm run test:contracts
 

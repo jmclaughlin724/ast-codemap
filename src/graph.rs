@@ -5,7 +5,7 @@ use petgraph::graph::{DiGraph, NodeIndex};
 use rusqlite::Connection;
 
 use crate::{
-    facts::ImportKind,
+    facts::{ImportKind, IndirectionKind},
     repo::{Config, PageRankConfig},
 };
 
@@ -111,7 +111,11 @@ impl Graph {
         }
 
         let mut stmt = conn.prepare(
-            "SELECT s.path, i.target, i.kind, i.weight, i.symbols, i.line
+            "SELECT s.path, i.target, i.kind, i.weight, i.symbols, i.line,
+                    CASE WHEN i.kind = ?1 THEN (
+                        SELECT json_group_array(x.name) FROM indirections x
+                        WHERE x.file_id = i.src AND x.specifier = i.specifier AND x.kind = ?2
+                    ) END
              FROM imports i JOIN files s ON s.id = i.src
              WHERE i.target IS NOT NULL",
         )?;
@@ -120,7 +124,10 @@ impl Graph {
         let mut imported_symbols: HashMap<(usize, usize), HashSet<String>> = HashMap::new();
         let mut has_reexport_out: HashSet<usize> = HashSet::new();
 
-        let mut rows = stmt.query([])?;
+        let mut rows = stmt.query((
+            ImportKind::ReExport,
+            <&str>::from(IndirectionKind::ReExport),
+        ))?;
         while let Some(r) = rows.next()? {
             let from_path: String = r.get(0)?;
             let to_path: String = r.get(1)?;
@@ -153,23 +160,26 @@ impl Graph {
                 runtime_line,
                 weight,
             });
-            let syms = parse_symbols(&syms_raw);
+            let mut consumed = parse_symbols(&syms_raw);
             if kind == ImportKind::ReExport {
                 has_reexport_out.insert(from);
-                let entry = barrel_reexports.entry((from, to)).or_default();
-                if syms.is_empty() {
-                    entry.insert("*".to_string());
-                } else {
-                    entry.extend(syms.iter().cloned());
+                if consumed.is_empty() {
+                    consumed.insert("*".to_string());
                 }
+                barrel_reexports
+                    .entry((from, to))
+                    .or_default()
+                    .extend(consumed);
+                consumed = serde_json::from_str(&r.get::<_, String>(6)?)?;
             }
             if propagates {
-                let entry = imported_symbols.entry((from, to)).or_default();
-                if syms.is_empty() {
-                    entry.insert("*".to_string());
-                } else {
-                    entry.extend(syms);
+                if consumed.is_empty() {
+                    consumed.insert("*".to_string());
                 }
+                imported_symbols
+                    .entry((from, to))
+                    .or_default()
+                    .extend(consumed);
             }
         }
 

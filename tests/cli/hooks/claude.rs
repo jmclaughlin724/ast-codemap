@@ -32,6 +32,41 @@ use std::process::Command;
 use std::process::Stdio;
 use tempfile::TempDir;
 
+#[path = "../../../benches/batch.rs"]
+mod batch;
+
+#[test]
+fn batch_benchmark_exercises_two_publication_targets() -> Result<()> {
+    let f = Fixture::new()?;
+    f.init()?;
+    f.write(batch::EDITED_FILE, "abc")?;
+    let input = batch::checked_payload(&f.root()?, |input| {
+        let output = f.codemap(&["hook", "pre-edit"], input)?;
+        anyhow::ensure!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(output.stdout)
+    })?;
+    let event: serde_json::Value = serde_json::from_str(&input)?;
+    let expected = &event["tool_input"]["expected"];
+    assert_eq!(
+        expected[batch::EDITED_FILE],
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    let targets = event["tool_input"]["artifacts"]
+        .as_array()
+        .context("missing artifacts")?;
+    assert_eq!(targets.len(), 2);
+    let second = targets[1]["path"].as_str().context("missing path")?;
+    assert_eq!(expected.get(second), Some(&serde_json::Value::Null));
+    assert!(batch::checked_payload(&f.root()?, |_| Ok(Vec::new())).is_err());
+    f.write(second, "pre-existing file")?;
+    assert!(batch::checked_payload(&f.root()?, |_| bail!("must not invoke hook")).is_err());
+    Ok(())
+}
+
 #[test]
 fn concurrent_session_start_hooks_share_a_new_index() -> Result<()> {
     for _ in 0..20 {
@@ -947,6 +982,30 @@ fn claude_preserves_indirect_writes_and_configuration_repair() -> Result<()> {
 }
 
 #[test]
+fn powershell_only_removes_selected_paths() -> Result<()> {
+    let f = Fixture::new()?;
+    f.init()?;
+    f.write("provider.ts", "export const p = 1;")?;
+    f.write("caller.ts", "import './provider';")?;
+    let root = f.root()?;
+    for (n, (command, deny)) in [
+        ("Move-Item -Path provider.ts -Destination new.ts", true),
+        ("Move-Item -Destination new.ts -Path provider.ts", true),
+        ("Move-Item -Path provider.ts -Destination new.ts -WhatIf", false),
+        ("Remove-Item -Path caller.ts -WhatIf; Rename-Item -Path provider.ts -NewName new.ts", true),
+        ("Remove-Item -Path caller.ts -Exclude caller.ts; Rename-Item -Path provider.ts -NewName new.ts", true),
+        ("Remove-Item -Path caller.ts; Rename-Item -Path provider.ts -NewName new.ts", false),
+    ].into_iter().enumerate() {
+        let event = serde_json::json!({"cwd":root,"session_id":format!("ps-{n}"),"transcript_path":"/t","tool_use_id":"write","tool_name":"PowerShell","hook_event_name":"PreToolUse","tool_input":{"command":command}});
+        let result = f.codemap(&["hook", "pre-edit"], &event.to_string())?;
+        assert!(result.status.success(), "{result:?}");
+        let reply: serde_json::Value = if result.stdout.is_empty() { serde_json::Value::Null } else { serde_json::from_slice(&result.stdout)? };
+        assert_eq!(reply["hookSpecificOutput"]["permissionDecision"] == "deny", deny, "{command}: {reply}");
+    }
+    Ok(())
+}
+
+#[test]
 fn injected_shell_checks_writes_but_never_grants_permission() -> Result<()> {
     let f = typescript()?;
     let root = f.root()?;
@@ -1248,10 +1307,16 @@ fn claude_file_changed_filters_paths_and_cwd_changed_skips_same_repo() -> Result
 
     f.write("node_modules/pkg/package.json", "{\"name\":\"pkg\"}\n")?;
     f.write("target/debug/out.ts", "export const out = 1;\n")?;
+    f.write(".ignore", "vendor/\n")?;
+    f.write("vendor/package.json", "{}")?;
+    f.write("src/.ignore", "hidden/\n")?;
+    f.write("src/hidden/tsconfig.json", "{}")?;
     for (n, unrelated) in [
         "src/a.ts",
         "target/debug/out.ts",
         "node_modules/pkg/package.json",
+        "vendor/package.json",
+        "src/hidden/tsconfig.json",
     ]
     .iter()
     .enumerate()

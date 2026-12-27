@@ -15,23 +15,8 @@
       {
         "hooks": [
           {
-            "type": "mcp_tool",
-            "server": "ast-codemap",
-            "tool": "hook_evaluate",
-            "input": {
-              "agent": "codex",
-              "action": "user-prompt-submit",
-              "payload": {
-                "hook_event_name": "${hook_event_name}",
-                "session_id": "${session_id}",
-                "turn_id": "${turn_id}",
-                "transcript_path": "${transcript_path}",
-                "cwd": "${cwd}",
-                "model": "${model}",
-                "permission_mode": "${permission_mode}",
-                "prompt": "${prompt}"
-              }
-            },
+            "type": "command",
+            "command": "\"$PLUGIN_ROOT/scripts/codemap\" hook --agent codex user-prompt-submit",
             "timeout": 15
           }
         ]
@@ -149,22 +134,8 @@
       {
         "hooks": [
           {
-            "type": "mcp_tool",
-            "server": "ast-codemap",
-            "tool": "hook_evaluate",
-            "input": {
-              "agent": "codex",
-              "action": "pre-compact",
-              "payload": {
-                "hook_event_name": "${hook_event_name}",
-                "session_id": "${session_id}",
-                "turn_id": "${turn_id}",
-                "transcript_path": "${transcript_path}",
-                "cwd": "${cwd}",
-                "model": "${model}",
-                "trigger": "${trigger}"
-              }
-            },
+            "type": "command",
+            "command": "\"$PLUGIN_ROOT/scripts/codemap\" hook --agent codex pre-compact",
             "timeout": 10
           }
         ]
@@ -174,22 +145,8 @@
       {
         "hooks": [
           {
-            "type": "mcp_tool",
-            "server": "ast-codemap",
-            "tool": "hook_evaluate",
-            "input": {
-              "agent": "codex",
-              "action": "post-compact",
-              "payload": {
-                "hook_event_name": "${hook_event_name}",
-                "session_id": "${session_id}",
-                "turn_id": "${turn_id}",
-                "transcript_path": "${transcript_path}",
-                "cwd": "${cwd}",
-                "model": "${model}",
-                "trigger": "${trigger}"
-              }
-            },
+            "type": "command",
+            "command": "\"$PLUGIN_ROOT/scripts/codemap\" hook --agent codex post-compact",
             "timeout": 10
           }
         ]

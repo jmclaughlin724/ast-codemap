@@ -133,6 +133,9 @@ fn publication(
         .as_object()
         .context("oxcgen_publish requires an object")?
     {
+        if key == "expectedHashes" {
+            bail!("invalid oxcgen_publish request: use expected, not expectedHashes");
+        }
         if key == "artifacts" {
             for item in value
                 .as_array()
@@ -164,7 +167,7 @@ fn publication(
     let expected = normalize_expected_map(&args.request.expected).map_err(anyhow::Error::msg)?;
     let mut seen = BTreeSet::new();
     let mut intent = McpWriteAnalysis::default();
-    let mut edits_by_path = Vec::new();
+    let mut preimages = Vec::new();
     for PublishArtifact {
         path,
         content,
@@ -200,35 +203,50 @@ fn publication(
             bail!("Reserved publication path: {rel}");
         }
         intent.targets.push(target.clone());
-        match (content, edits) {
-            (Some(Some(text)), None) => intent.proposed_contents.push((target, text)),
-            (Some(None), None) => intent.removed_paths.push(target),
+        let operations = match (content, edits) {
+            (Some(Some(text)), None) => {
+                intent.proposed_contents.push((target.clone(), text));
+                None
+            }
+            (Some(None), None) => {
+                intent.removed_paths.push(target.clone());
+                None
+            }
             (None, Some(operations)) if !operations.is_empty() => {
-                if compute_contents {
-                    let source =
-                        hash.with_context(|| format!("Missing expected hash for edits: {rel}"))?;
-                    edits_by_path.push((target, source, operations));
-                }
+                hash.with_context(|| format!("Missing expected hash for edits: {rel}"))?;
+                Some(operations)
             }
             _ => bail!("oxcgen artifact {rel} requires content or non-empty edits, not both"),
+        };
+        if compute_contents {
+            preimages.push((target, hash, operations));
         }
     }
-    for (target, expected, operations) in edits_by_path {
-        let current = match std::fs::read_to_string(&target) {
-            Ok(text) => text,
+    if let Some(extra) = expected.keys().find(|key| !seen.contains(*key)) {
+        bail!("Unexpected preimage outside publication targets: {extra}");
+    }
+    for (target, expected, operations) in preimages {
+        let current = match std::fs::read(&target) {
+            Ok(bytes) => bytes,
+            Err(err) if err.kind() == ErrorKind::NotFound && expected.is_none() => continue,
             Err(err) if err.kind() == ErrorKind::NotFound => {
-                bail!("Missing edit target: {}", target.display())
+                bail!("Stale source: missing target {}", target.display())
             }
             Err(err) => return Err(err).with_context(|| format!("reading {}", target.display())),
         };
         let mut digest = String::with_capacity(64);
-        for byte in Sha256::digest(current.as_bytes()) {
+        for byte in Sha256::digest(&current) {
             write!(digest, "{byte:02x}")?;
         }
-        if digest != expected {
+        if Some(digest.as_str()) != expected {
             bail!("Stale source: {}", target.display());
         }
-        let updated = oxcgen_edits::apply_edits(&current, &operations).map_err(|_| {
+        let Some(operations) = operations else {
+            continue;
+        };
+        let current = std::str::from_utf8(&current)
+            .with_context(|| format!("reading {}", target.display()))?;
+        let updated = oxcgen_edits::apply_edits(current, &operations).map_err(|_| {
             anyhow::anyhow!(
                 "oxcgen edits did not match uniquely in {}",
                 target.display()

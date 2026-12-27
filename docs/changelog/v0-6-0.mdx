@@ -8,21 +8,29 @@ changelog:
   category: Breaking changes
 ---
 
-The Claude Code and Codex marketplaces now pin a published release instead of the default branch. Previously, an update could arrive before its binary was published, which blocked edits and shell commands. Refresh the marketplace, update the plugin and verify the active server before relying on new behavior.
+The Claude Code and Codex marketplaces now pin a published release instead of the default branch. A plugin that requires an unpublished binary can block edits and shell commands. Refresh the marketplace, update the plugin and verify the active server before relying on new behavior.
 
 The Antigravity and Hermes instructions now install a release too.
 
 `codemap impact` expands directories and reports `selection_complete` separately from index health. Older servers omit this field: treat their selection as unknown. Rust consumers constructing `Impact` must supply it.
 
-Pre-edit checks distinguish tracked Git removals from filesystem deletions. They evaluate directory moves with their updated callers and reject uncertain conditional rewrites instead of assuming a fallback always runs.
+Pre-edit checks distinguish tracked Git removals from filesystem deletions. They evaluate directory moves with their updated callers and reject uncertain conditional rewrites instead of assuming a fallback always runs. For `oxcgen_publish`, preflight checks the `expected` hashes for replacements and deletions as well as search-and-replace edits. Use `null` for a new path.
 
-Installer checks now pass the verified plugin data directory to MCP Inspector and check dependency counts and incomplete selections through the installed launcher. Release smoke tests use MCP Inspector against the unpacked executable. Documentation deployment and install pin updates receive the published tag and commit.
+Installer checks now pass the verified plugin data directory to MCP Inspector and check dependency counts and incomplete selections through the installed launcher. Release smoke tests use MCP Inspector against the unpacked executable. The documentation and install workflows recheck the tag, commit, originating run and attempt before publishing changes.
 
 `codemap/alias` now recognizes external JSX composition in exported components, including shadcn/ui wrappers. It checks the resolved binding and returned JSX rather than package or alias names. An unused tag or a shadowed import does not qualify.
 
 Indexing validates inherited and local ignore rules and hashes source contents even when size and modification time match. It rejects a changed input during publication. Proposed edits now check whether an import target belongs to the final selection instead of accepting any file the resolver finds.
 
-`codemap index --full` publishes the graph and Git history together. A failed publication retains both previous results. A successful rebuild reconciles pending hook findings without clearing delivery receipts or sessions.
+Proposed edits and incremental sync revisit resolved imports when a new file or local package could take precedence. Changes to ignore rules or path aliases can affect callers even when their source files have not changed. Impact follows renamed re-exports. Resolved findings retire with their delivery records, so a regression can be reported again.
+
+Rust indexing detects recursive module paths without dropping valid sibling modules. Cargo discovery refreshes when binary or integration-test targets change. History refreshes when shallow boundaries or mailmap entries change, even at the same commit.
+
+Codex retains patch context and subagent identity and skips local checks for remote targets. Antigravity delivers project feedback to the originating conversation. Plugin launchers share one deadline across lock waits and downloads. The language server rechecks saved-file results before clearing diagnostics.
+
+`codemap index --full` can recover from an invalid cached history head. It checks for a first commit during rebuild and publishes the graph and Git history together. A failed publication retains the previous results.
+
+Benchmark cards and tables distinguish unrecorded tool calls from zero. The batch benchmark now verifies both publication targets and the hook decision before timing. Contract checks regenerate the local hook schemas and compare the benchmark schema with the Rust report type.
 
 ## Migrating Rust callers from 0.5.x
 

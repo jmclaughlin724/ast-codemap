@@ -92,11 +92,27 @@ impl Retrieval {
     }
 }
 
+fn visual_widgets_schema() -> schemars::Schema {
+    portable_schema_settings()
+        .into_generator()
+        .into_root_schema_for::<VisualWidgets>()
+}
+
+#[test]
+fn visual_widgets_schema_matches_the_rust_report() -> Result<()> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(WIDGETS_SCHEMA);
+    let recorded: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+    assert_eq!(
+        recorded,
+        serde_json::to_value(visual_widgets_schema())?,
+        "{WIDGETS_SCHEMA} is stale; regenerate with --schema-only"
+    );
+    Ok(())
+}
+
 fn write_visual_widgets_schema() -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let schema = portable_schema_settings()
-        .into_generator()
-        .into_root_schema_for::<VisualWidgets>();
+    let schema = visual_widgets_schema();
     let path = root.join(WIDGETS_SCHEMA);
     std::fs::write(
         &path,

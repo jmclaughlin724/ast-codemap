@@ -185,7 +185,11 @@ fn run() -> Result<()> {
             &render::diagnostics(&ctx, None, path_prefix.as_deref(), max_chars)?,
         ),
         Command::Project { max_chars } => emit(json, &render::project_info(&ctx, max_chars)?),
-        Command::Check { stdin_json, paths } => {
+        Command::Check {
+            stdin_json,
+            base,
+            paths,
+        } => {
             let proposed: Vec<hooks::policy::ProposedFileArg> = if stdin_json {
                 let mut raw = String::new();
                 io::stdin()
@@ -201,8 +205,14 @@ fn run() -> Result<()> {
             } else {
                 Vec::new()
             };
-            let report =
-                hooks::policy::check_edits_report(&repo, &store, &extractors, proposed, &paths)?;
+            let report = hooks::policy::check_edits_report(
+                &repo,
+                &store,
+                &extractors,
+                proposed,
+                &paths,
+                base.as_deref(),
+            )?;
             emit(json, &report)?;
             if !report.ok {
                 return Err(CheckFailed.into());

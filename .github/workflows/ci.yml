@@ -261,6 +261,8 @@ jobs:
         run: npm run typecheck
       - name: Oxcgen
         run: npm run check:oxcgen
+      - name: Install locked schema producers
+        run: npm --prefix schemas ci
       - name: Package and schema contracts
         run: npm run test:contracts
       - name: Hooks

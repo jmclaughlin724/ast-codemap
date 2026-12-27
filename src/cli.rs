@@ -146,6 +146,12 @@ pub enum Command {
             help = "Read a JSON array of proposals with path and content fields. Use null to delete or an empty string for an empty file"
         )]
         stdin_json: bool,
+        #[arg(
+            long,
+            value_name = "REV",
+            help = "Compare the candidate work tree against an immutable git revision instead of only uncommitted changes"
+        )]
+        base: Option<String>,
         paths: Vec<String>,
     },
     #[command(about = "Serve the MCP tools over stdio")]

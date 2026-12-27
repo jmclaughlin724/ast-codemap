@@ -10,7 +10,11 @@ use super::{
 use crate::{
     facts::{Extracted, Import, ImportKind},
     graph::Graph,
-    inventory::{discovery::generated_paths, workspace::build_js_workspaces_from_db},
+    inventory::{
+        discovery::{generated_paths, is_ts_config_name},
+        linking::JsRelink,
+        workspace::proposed_js_workspaces,
+    },
     lang::{Extractors, js, tags},
     repo::{Lang, Repo},
     store::Store,
@@ -45,6 +49,7 @@ fn db_existing_parse_errors(conn: &Connection, rel: &str) -> Result<HashMap<Stri
 }
 
 struct Proposal {
+    visible: HashSet<String>,
     staged: Vec<(String, PathBuf, Lang, Vec<u8>)>,
     removed: HashSet<String>,
     affected: BTreeMap<String, Vec<(String, ImportKind, u32)>>,
@@ -57,27 +62,69 @@ impl Proposal {
         proposed: &[(PathBuf, Vec<u8>)],
         removed: &[PathBuf],
     ) -> Result<Self> {
-        let mut staged: Vec<(String, PathBuf, Lang, Vec<u8>)> = Vec::new();
-        let mut pos_by_rel: HashMap<String, usize> = HashMap::new();
+        let mut writes = BTreeMap::new();
         for (abs, bytes) in proposed {
-            let Some(rel) = repo.relative_or_uncreated(abs)? else {
-                continue;
-            };
-            let Some(lang) = Lang::from_path(abs) else {
-                continue;
-            };
-            let canonical_abs = repo.root.join(&rel);
-            if let Some(&idx) = pos_by_rel.get(&rel) {
-                staged[idx] = (rel, canonical_abs, lang, bytes.clone());
-            } else {
-                pos_by_rel.insert(rel.clone(), staged.len());
-                staged.push((rel, canonical_abs, lang, bytes.clone()));
+            if let Some(rel) = repo.relative_or_uncreated(abs)? {
+                writes.insert(rel, bytes.as_slice());
             }
         }
-        let mut removed_rels: HashSet<String> = HashSet::with_capacity(removed.len());
+        let mut removed_rels = HashSet::new();
         for rem in removed {
             if let Some(rel) = repo.relative_or_uncreated(rem)? {
                 removed_rels.insert(rel);
+            }
+        }
+        let mut selection = crate::inventory::selection::Selection::new(repo)?;
+        let roots = selection.apply_rules(
+            removed_rels.iter().map(String::as_str),
+            writes.iter().map(|(rel, bytes)| (rel.as_str(), *bytes)),
+        )?;
+        let mut visible = HashSet::new();
+        let mut staged = Vec::new();
+        for (rel, bytes) in &writes {
+            if !selection.includes(rel)? {
+                removed_rels.insert(rel.clone());
+                continue;
+            }
+            removed_rels.remove(rel);
+            visible.insert(rel.clone());
+            let path = repo.root.join(rel);
+            if let Some(lang) = Lang::from_path(&path) {
+                staged.push((rel.clone(), path, lang, bytes.to_vec()));
+            }
+        }
+        if !roots.is_empty() {
+            let indexed = conn
+                .prepare("SELECT path FROM files")?
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<HashSet<_>>>()?;
+            for rel in &indexed {
+                if !selection.includes(rel)? {
+                    removed_rels.insert(rel.clone());
+                }
+            }
+            for root in &roots {
+                if root.ancestors().skip(1).any(|p| roots.contains(p)) {
+                    continue;
+                }
+                for rel in selection.visible_files(root)? {
+                    if indexed.contains(&rel)
+                        || writes.contains_key(&rel)
+                        || std::path::Path::new(&rel)
+                            .ancestors()
+                            .filter_map(|p| p.to_str())
+                            .any(|p| removed_rels.contains(p))
+                    {
+                        continue;
+                    }
+                    let path = repo.root.join(&rel);
+                    if let Some(lang) = Lang::from_path(&path) {
+                        let bytes = std::fs::read(&path)
+                            .with_context(|| format!("reading newly visible source {rel}"))?;
+                        staged.push((rel.clone(), path, lang, bytes));
+                    }
+                    visible.insert(rel);
+                }
             }
         }
         let mut affected = BTreeMap::new();
@@ -89,7 +136,7 @@ impl Proposal {
             let mut rows = callers.query([serde_json::to_string(&removed_rels)?])?;
             while let Some(row) = rows.next()? {
                 let path: String = row.get(0)?;
-                if removed_rels.contains(&path) || pos_by_rel.contains_key(&path) {
+                if removed_rels.contains(&path) || visible.contains(&path) {
                     continue;
                 }
                 if !affected.contains_key(&path) {
@@ -106,6 +153,7 @@ impl Proposal {
             }
         }
         Ok(Self {
+            visible,
             staged,
             removed: removed_rels,
             affected,
@@ -251,11 +299,16 @@ pub fn analyze_proposed_edits(
 ) -> Result<ProposedAnalysis> {
     let conn = store.conn();
     let Proposal {
-        staged,
+        visible,
+        mut staged,
         removed: mut removed_rels,
-        affected,
+        mut affected,
     } = Proposal::stage(repo, conn, proposed, removed)?;
-    if staged.is_empty() && removed.is_empty() {
+    let resolver_input = visible.iter().chain(&removed_rels).any(|rel| {
+        let name = rel.rsplit('/').next().unwrap_or(rel);
+        name == "package.json" || is_ts_config_name(name)
+    });
+    if staged.is_empty() && removed_rels.is_empty() && !resolver_input {
         return Ok(ProposedAnalysis {
             reviews: Vec::new(),
             findings: Vec::new(),
@@ -263,17 +316,41 @@ pub fn analyze_proposed_edits(
         });
     }
 
+    let has_js = resolver_input || staged.iter().any(|(_, _, lang, _)| is_js_lang(Some(*lang)));
+    let (overlay_resolvers, js_workspaces) = if has_js {
+        let fs = js::OverlayFs::with_files(&repo.root, proposed, removed);
+        let workspaces = proposed_js_workspaces(&repo.root, conn, &visible, &removed_rels, &fs)?;
+        let resolvers = js::Resolvers::new(fs);
+        let added = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM json_each(?1) v
+                           WHERE NOT EXISTS(SELECT 1 FROM files WHERE path = v.value))",
+            [serde_json::to_string(&visible)?],
+            |row| row.get::<_, bool>(0),
+        )?;
+        if resolver_input || added {
+            let replaced = visible
+                .iter()
+                .chain(&removed_rels)
+                .chain(affected.keys())
+                .cloned()
+                .collect();
+            let relink = JsRelink::prepare(repo, conn, &resolvers, &workspaces, replaced)?;
+            for path in relink.changed_callers() {
+                let abs = repo.root.join(path);
+                let lang = Lang::from_path(&abs).context("missing language for indexed caller")?;
+                let bytes = std::fs::read(&abs)
+                    .with_context(|| format!("reading displaced caller {path}"))?;
+                staged.push((path.to_owned(), abs, lang, bytes));
+                affected.entry(path.to_owned()).or_default();
+            }
+        }
+        (Some(resolvers), workspaces)
+    } else {
+        (None, HashMap::new())
+    };
     let mut overlay_rels: HashSet<String> = HashSet::with_capacity(staged.len());
     let mut excluded_db_rels = removed_rels.clone();
-    let has_js = staged.iter().any(|(_, _, lang, _)| is_js_lang(Some(*lang)));
-    let js_workspaces = if has_js {
-        build_js_workspaces_from_db(&repo.root, conn)?
-    } else {
-        HashMap::new()
-    };
     let mut proposed_texts: HashMap<String, String> = HashMap::with_capacity(staged.len());
-    let overlay_resolvers = has_js
-        .then(|| js::Resolvers::new(js::OverlayFs::with_files(&repo.root, proposed, removed)));
     let mut reviews = Vec::new();
     let mut extracted: Vec<(String, Lang, Extracted)> = Vec::with_capacity(staged.len());
     let mut worker = tags::Worker::default();
@@ -296,7 +373,7 @@ pub fn analyze_proposed_edits(
     for rel in &overlay_rels {
         removed_rels.remove(rel);
     }
-    resolve_imports(repo, conn, proposed, &removed_rels, &mut extracted)?;
+    resolve_imports(repo, conn, &visible, &removed_rels, &mut extracted)?;
     let generated = generated_paths(repo, extracted.iter().map(|(rel, _, _)| rel.as_str()))?;
     let implementation: BTreeMap<_, _> = extracted
         .iter()

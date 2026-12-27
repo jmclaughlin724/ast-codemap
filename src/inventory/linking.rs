@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     facts::{Import, ImportKind, PythonItem, RustItem},
-    lang::{Extractors, js},
+    lang::js,
     repo::{Lang, Repo},
     resolve::{go, python, rust},
     store::{delete_meta, get_meta, set_meta},
@@ -14,55 +14,99 @@ use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use rusqlite::{Connection, Transaction, params};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-pub(super) struct JsRelink {
+#[derive(PartialEq, Eq, Hash)]
+pub(super) struct LinkedImport {
+    pub(super) caller: String,
+    specifier: String,
+    kind: ImportKind,
+    target: Option<String>,
+    external: bool,
+}
+
+impl LinkedImport {
+    pub(super) fn load(conn: &Connection) -> Result<HashSet<Self>> {
+        let mut stmt = conn.prepare(
+            "SELECT f.path, i.specifier, i.kind, t.path, i.target IS NULL AND i.external
+             FROM imports i JOIN files f ON f.id = i.src LEFT JOIN files t ON t.path = i.target",
+        )?;
+        Ok(stmt
+            .query_map([], |row| {
+                Ok(Self {
+                    caller: row.get(0)?,
+                    specifier: row.get(1)?,
+                    kind: row.get(2)?,
+                    target: row.get(3)?,
+                    external: row.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+}
+
+pub(crate) struct JsRelink {
     pending: Vec<PendingImport>,
     resolutions: Vec<(Option<String>, bool)>,
-    added: bool,
-    full: bool,
+    replaced: HashSet<String>,
+    pub(super) reextract: HashSet<String>,
 }
 
 impl JsRelink {
-    pub(super) fn prepare(
+    pub(crate) fn prepare<Fs: oxc_resolver::FileSystem + 'static>(
         repo: &Repo,
         conn: &Connection,
-        ex: &Extractors,
+        resolvers: &js::Resolvers<Fs>,
         js_workspaces: &HashMap<String, js::WorkspacePkg>,
-        removed: &[String],
-        added: bool,
-        full: bool,
+        replaced: HashSet<String>,
     ) -> Result<Self> {
-        let removed_set: HashSet<&str> = removed.iter().map(String::as_str).collect();
         let resolve = |p: &PendingImport| {
             js::resolve_specifier(
                 &p.specifier,
                 &repo.root.join(&p.src_path),
                 &repo.root,
-                ex.resolvers.of(p.kind),
+                resolvers.of(p.kind),
                 js_workspaces,
             )
         };
-        let pending = pending_js_imports(conn, &removed_set, added, full)?;
+        let pending = pending_js_imports(conn, &replaced)?;
         let resolutions = pending
             .par_iter()
             .map(resolve)
             .collect::<Result<Vec<_>>>()?;
+        let reextract = pending
+            .iter()
+            .zip(&resolutions)
+            .filter(|(item, (_, external))| item.external != *external)
+            .map(|(item, _)| item.src_path.clone())
+            .collect();
         Ok(Self {
             pending,
             resolutions,
-            added,
-            full,
+            replaced,
+            reextract,
         })
     }
-    pub(super) fn apply(self, tx: &Transaction<'_>, removed: &[String]) -> Result<()> {
-        let removed_set = removed.iter().map(String::as_str).collect();
-        let current = pending_js_imports(tx, &removed_set, self.added, self.full)?;
+
+    pub(crate) fn changed_callers(&self) -> BTreeSet<&str> {
+        self.pending
+            .iter()
+            .zip(&self.resolutions)
+            .filter(|(item, (target, external))| {
+                item.target != *target || item.external != *external
+            })
+            .map(|(item, _)| item.src_path.as_str())
+            .collect()
+    }
+
+    pub(super) fn apply(self, tx: &Transaction<'_>) -> Result<()> {
+        let current = pending_js_imports(tx, &self.replaced)?;
         if current != self.pending {
             bail!("JavaScript imports changed during preparation; retry sync");
         }
-        let mut upd =
-            tx.prepare_cached("UPDATE imports SET target = ?2, external = ?3 WHERE rowid = ?1")?;
-        for (item, (target, external)) in current.into_iter().zip(self.resolutions) {
-            upd.execute(params![item.rowid, target, external])?;
+        let mut upd = tx.prepare_cached("UPDATE imports SET target = ?2 WHERE rowid = ?1")?;
+        for (item, (target, _)) in current.into_iter().zip(self.resolutions) {
+            if item.target != target && !self.reextract.contains(&item.src_path) {
+                upd.execute(params![item.rowid, target])?;
+            }
         }
         Ok(())
     }
@@ -78,12 +122,7 @@ struct PendingImport {
     external: bool,
 }
 
-fn pending_js_imports(
-    conn: &Connection,
-    removed: &HashSet<&str>,
-    added_any: bool,
-    full_relink: bool,
-) -> Result<Vec<PendingImport>> {
+fn pending_js_imports(conn: &Connection, replaced: &HashSet<String>) -> Result<Vec<PendingImport>> {
     let mut stmt = conn.prepare(
         "SELECT i.rowid, f.path, i.specifier, i.target, i.external, i.kind
          FROM imports i JOIN files f ON f.id = i.src
@@ -92,19 +131,15 @@ fn pending_js_imports(
     let mut rows = stmt.query([])?;
     let mut pending = Vec::new();
     while let Some(r) = rows.next()? {
-        let target: Option<String> = r.get(3)?;
-        let external: bool = r.get(4)?;
-        let needs = full_relink
-            || (added_any && target.is_none() && !external)
-            || target.as_deref().is_some_and(|t| removed.contains(t));
-        if needs {
+        let src_path: String = r.get(1)?;
+        if !replaced.contains(&src_path) {
             pending.push(PendingImport {
                 rowid: r.get(0)?,
-                src_path: r.get(1)?,
+                src_path,
                 specifier: r.get(2)?,
                 kind: r.get(5)?,
-                target,
-                external,
+                target: r.get(3)?,
+                external: r.get(4)?,
             });
         }
     }
@@ -166,9 +201,36 @@ pub(super) fn link_rust(
         .collect::<rusqlite::Result<_>>()?;
     let items = rust_items(tx, |_| true)?;
     let edges = rust::link(&files, &all_files, &items, &crates, &cargo_manifest_dirs);
-    replace_edges(tx, Lang::Rust, edges.iter().map(|e| (e.src, &e.import)))?;
+    if let Some(edge) = edges.iter().find(|edge| edge.is_recursive_module()) {
+        let source: String =
+            tx.query_row("SELECT path FROM files WHERE id = ?1", [edge.src], |r| {
+                r.get(0)
+            })?;
+        set_meta(
+            tx,
+            "rust_recursion_note",
+            &format!(
+                "Rust module traversal incomplete: recursive module {} at {source}:{}",
+                edge.import.specifier, edge.import.line
+            ),
+        )?;
+    } else {
+        delete_meta(tx, "rust_recursion_note")?;
+    }
+    replace_edges(
+        tx,
+        Lang::Rust,
+        edges
+            .iter()
+            .filter(|e| !e.is_recursive_module())
+            .map(|e| (e.src, &e.import)),
+    )?;
     if fresh_metadata {
-        set_meta(tx, "cargo_fingerprint", fingerprint)?;
+        if note.is_some() {
+            delete_meta(tx, "cargo_fingerprint")?;
+        } else {
+            set_meta(tx, "cargo_fingerprint", fingerprint)?;
+        }
         set_meta(tx, "cargo_workspaces", &serde_json::to_string(&workspaces)?)?;
     }
     match &note {

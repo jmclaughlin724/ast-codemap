@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet, HashSet},
     path::Path,
     time::{Duration, Instant},
 };
@@ -218,7 +218,84 @@ fn immutable_file_uri(path: &Path) -> Result<String> {
     Ok(encoded)
 }
 
+const FINDING_PREFIX: &str = "/finding/";
 const FINDING_RECEIPTS: &str = "finding_receipts";
+
+pub(crate) fn finding_key(conn: &Connection, path: &str, identity: &str) -> Result<String> {
+    let content: Option<String> = conn
+        .query_row(
+            "SELECT lower(hex(hash)) FROM files WHERE path = ?1",
+            [path],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(format!(
+        "{FINDING_PREFIX}{}/{identity}",
+        content.unwrap_or_default()
+    ))
+}
+
+fn finding_identity(key: &str) -> Option<&str> {
+    let (_, identity) = key.strip_prefix(FINDING_PREFIX)?.split_once('/')?;
+    Some(identity)
+}
+
+pub(crate) fn delivered_findings(
+    store: &mut Store,
+    context: &str,
+    live: &BTreeSet<String>,
+) -> Result<BTreeSet<String>> {
+    let (kept, resolved): (BTreeSet<_>, BTreeSet<_>) = store
+        .conn()
+        .prepare("SELECT path FROM hook_seen WHERE session_id = ?1 AND path GLOB ?2")?
+        .query_map([context, &format!("{FINDING_PREFIX}*")], |row| {
+            row.get::<_, String>(0)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .partition(|key| finding_identity(key).is_some_and(|id| live.contains(id)));
+    if !resolved.is_empty() {
+        store.write(|tx| {
+            for key in &resolved {
+                tx.execute(
+                    "DELETE FROM hook_seen WHERE session_id = ?1 AND path = ?2",
+                    [context, key],
+                )?;
+            }
+            Ok(())
+        })?;
+    }
+    Ok(kept)
+}
+
+pub(crate) fn retire_resolved_deliveries(
+    tx: &Transaction<'_>,
+    before: &BTreeMap<String, Vec<String>>,
+    after: &BTreeMap<String, Vec<String>>,
+) -> Result<()> {
+    let mut resolved: HashSet<_> = before.values().flatten().map(String::as_str).collect();
+    for id in after.values().flatten() {
+        resolved.remove(id.as_str());
+    }
+    if resolved.is_empty() {
+        return Ok(());
+    }
+    let mut stale = Vec::new();
+    let mut stmt = tx.prepare("SELECT rowid, path FROM hook_seen WHERE path GLOB ?1")?;
+    let mut rows = stmt.query([format!("{FINDING_PREFIX}*")])?;
+    while let Some(row) = rows.next()? {
+        if finding_identity(&row.get::<_, String>(1)?).is_some_and(|id| resolved.contains(id)) {
+            stale.push(row.get::<_, i64>(0)?);
+        }
+    }
+    if !stale.is_empty() {
+        tx.execute(
+            "DELETE FROM hook_seen WHERE rowid IN (SELECT value FROM json_each(?1))",
+            [serde_json::to_string(&stale)?],
+        )?;
+    }
+    Ok(())
+}
 
 pub(crate) fn load_finding_receipts(
     conn: &Connection,

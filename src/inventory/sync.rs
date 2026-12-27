@@ -2,7 +2,7 @@ use super::{
     SyncReport,
     discovery::{self, Candidate, ManifestKind, Scan, Stamp, generated_paths},
     extractor_identity, index_notes,
-    linking::{JsRelink, link_go, link_python, link_rust},
+    linking::{JsRelink, LinkedImport, link_go, link_python, link_rust},
     persistence::{update_file_metadata, write_file, write_non_code_file},
     workspace::{NpmPackages, cargo_metadata, go_modules, npm_packages},
 };
@@ -157,6 +157,7 @@ enum RustLink {
 }
 
 struct Links {
+    previous: Option<HashSet<LinkedImport>>,
     js: Option<JsRelink>,
     rust: Option<RustLink>,
     go: Option<go::Modules>,
@@ -181,13 +182,7 @@ pub(super) struct Prepared {
 }
 
 impl Prepared {
-    pub(super) fn new(
-        repo: &Repo,
-        conn: &Connection,
-        ex: &Extractors,
-        verify: &BTreeSet<String>,
-        full: bool,
-    ) -> Result<Self> {
+    pub(super) fn new(repo: &Repo, conn: &Connection, ex: &Extractors, full: bool) -> Result<Self> {
         repo::ensure_config_schema(&repo.root)?;
         let state = State::load(conn)?;
         let existing = &state.files;
@@ -210,8 +205,7 @@ impl Prepared {
                         || c.digest
                             .as_ref()
                             .is_some_and(|hash| hash.as_bytes().as_slice() != stored.hash)
-                        || (c.lang.is_some()
-                            && (other_extractor(stored) || verify.contains(&c.rel)))
+                        || (c.lang.is_some() && other_extractor(stored))
                 })
             })
             .collect();
@@ -221,7 +215,13 @@ impl Prepared {
             scan.manifests
                 .iter()
                 .filter(|m| m.kind == ManifestKind::Cargo)
-                .map(|m| m.stamp.as_str()),
+                .map(|m| m.stamp.as_str())
+                .chain(
+                    scan.candidates
+                        .iter()
+                        .filter(|c| c.lang == Some(Lang::Rust))
+                        .map(|c| c.rel.as_str()),
+                ),
         );
         let go_fp = fingerprint(
             scan.manifests
@@ -246,8 +246,15 @@ impl Prepared {
         let attrs_fp = &scan.attributes;
         let aux_fp =
             fingerprint([manifests_fp.as_str(), js_cfg_fp.as_str(), attrs_fp.as_str()].into_iter());
-        let aux_changed = state.aux.as_ref() != Some(&aux_fp);
         let js_cfg_changed = full || state.js.as_ref() != Some(&js_cfg_fp);
+        let cargo_changed = state.cargo.as_ref() != Some(&cargo_fp);
+        let go_changed = state.go.as_ref() != Some(&go_fp);
+        let python_changed = state.python.as_ref() != Some(&py_fp);
+        let aux_changed = state.aux.as_ref() != Some(&aux_fp)
+            || js_cfg_changed
+            || cargo_changed
+            || go_changed
+            || python_changed;
         let added_any = changed.iter().any(|c| !existing.contains_key(&c.rel));
 
         if !removed.is_empty() || !changed.is_empty() || aux_changed || sync_dirty {
@@ -273,7 +280,7 @@ impl Prepared {
             NpmPackages::default()
         };
 
-        let work = state.extract(repo, ex, &changed, &js_workspaces, extractor, full)?;
+        let mut work = state.extract(repo, ex, &changed, &js_workspaces, extractor, full)?;
 
         let mut notes = Vec::new();
         if js_cfg_changed || sync_dirty {
@@ -314,19 +321,38 @@ impl Prepared {
             };
             let js =
                 if !full && !existing.is_empty() && (js_cfg_changed || sync_dirty || membership) {
-                    Some(JsRelink::prepare(
-                        repo,
-                        conn,
-                        ex,
-                        &js_workspaces,
-                        &removed,
-                        added_any,
-                        js_cfg_changed || sync_dirty,
-                    )?)
+                    let replaced = removed
+                        .iter()
+                        .chain(work.iter().filter_map(|w| match w {
+                            Work::Extract { rel, .. } => Some(rel),
+                            _ => None,
+                        }))
+                        .cloned()
+                        .collect();
+                    let js =
+                        JsRelink::prepare(repo, conn, &ex.resolvers, &js_workspaces, replaced)?;
+                    if !js.reextract.is_empty() {
+                        let refresh: Vec<_> = scan
+                            .candidates
+                            .iter()
+                            .filter(|c| js.reextract.contains(&c.rel))
+                            .collect();
+                        work.retain(
+                            |w| !matches!(w, Work::Touch { rel, .. } if js.reextract.contains(rel)),
+                        );
+                        work.extend(state.extract(
+                            repo,
+                            ex,
+                            &refresh,
+                            &js_workspaces,
+                            extractor,
+                            true,
+                        )?);
+                    }
+                    Some(js)
                 } else {
                     None
                 };
-            let cargo_changed = state.cargo.as_ref() != Some(&cargo_fp);
             let rust = (needs_link(Lang::Rust) || cargo_changed).then(|| {
                 if cargo_changed || sync_dirty {
                     RustLink::Refresh(cargo_metadata(repo, &scan.manifests))
@@ -334,16 +360,18 @@ impl Prepared {
                     RustLink::Cached
                 }
             });
-            let go = (needs_link(Lang::Go) || state.go.as_ref() != Some(&go_fp))
-                .then(|| go_modules(repo, &scan.manifests));
-            let python = sync_dirty
-                || touched_langs.contains(&Lang::Python)
-                || state.python.as_ref() != Some(&py_fp);
+            let go =
+                (needs_link(Lang::Go) || go_changed).then(|| go_modules(repo, &scan.manifests));
+            let python = sync_dirty || touched_langs.contains(&Lang::Python) || python_changed;
+            let previous = (!existing.is_empty() && (membership || aux_changed || sync_dirty))
+                .then(|| LinkedImport::load(conn))
+                .transpose()?;
             let generated = generated_paths(repo, scan.candidates.iter().map(|c| c.rel.as_str()))?
                 .into_iter()
                 .map(str::to_owned)
                 .collect();
             Some(Links {
+                previous,
                 js,
                 rust,
                 python,
@@ -394,23 +422,12 @@ impl Prepared {
         if self.state != State::load(tx)? {
             bail!("index changed during preparation; retry sync");
         }
-        if !self.removed.is_empty() {
-            let mut callers = tx.prepare(
-                "SELECT DISTINCT f.path FROM imports i JOIN files f ON f.id = i.src
-             WHERE i.target IN (SELECT value FROM json_each(?1))",
-            )?;
-            for path in callers.query_map([serde_json::to_string(&self.removed)?], |r| {
-                r.get::<_, String>(0)
-            })? {
-                verify.insert(path?);
-            }
-        }
         self.scan.verify(repo)?;
         if self.full {
             tx.execute("DELETE FROM files", [])?;
         }
         if let Some(js) = self.links.as_mut().and_then(|links| links.js.take()) {
-            js.apply(tx, &self.removed)?;
+            js.apply(tx)?;
         }
         let Self {
             scan,
@@ -478,6 +495,14 @@ impl Prepared {
             }
             if let Some(modules) = links.go {
                 link_go(tx, modules, &links.go_fp)?;
+            }
+            if let Some(previous) = links.previous {
+                let current = LinkedImport::load(tx)?;
+                verify.extend(
+                    previous
+                        .symmetric_difference(&current)
+                        .map(|link| link.caller.clone()),
+                );
             }
             update_file_metadata(tx, &scan.manifests, &links.generated)?;
             set_meta(tx, "aux_fingerprint", &links.aux_fp)?;
@@ -570,7 +595,7 @@ mod tests {
         let mut store = Store::open(&repo.db_path)?;
         let ex = Extractors::new()?;
         let mut paths = BTreeSet::new();
-        let plan = Prepared::new(&repo, store.conn(), &ex, &paths, false)?;
+        let plan = Prepared::new(&repo, store.conn(), &ex, false)?;
         std::fs::write(&policy, "exclude = ['entry.ts']\n")?;
         match store.write(|tx| plan.apply(&repo, tx, &mut paths)) {
             Err(e) if e.to_string().contains("changed during") => {}
@@ -596,7 +621,7 @@ mod tests {
             sync(&repo, &mut store, &ex)?;
             std::fs::write(source, "export const replacement = 2;")?;
             let mut paths = BTreeSet::new();
-            let plan = Prepared::new(&repo, store.conn(), &ex, &paths, true)?;
+            let plan = Prepared::new(&repo, store.conn(), &ex, true)?;
             return store.write(|tx| {
                 plan.apply(&repo, tx, &mut paths)?;
                 assert_eq!(
@@ -653,7 +678,7 @@ mod tests {
             let snapshot = Store::open_snapshot(&repo.db_path)?;
             let mut blocker = Store::open(&repo.db_path)?;
             let plan = blocker.write(|_| {
-                let plan = Prepared::new(&repo, snapshot.conn(), &ex, &paths, full)?;
+                let plan = Prepared::new(&repo, snapshot.conn(), &ex, full)?;
                 let mtime = std::fs::metadata(&path)?.modified()?;
                 std::fs::write(&path, "export const latest = 3;")?;
                 std::fs::File::options()
@@ -695,7 +720,7 @@ mod tests {
         sync(&repo, &mut store, &ex)?;
         std::fs::write(root.join("provider.ts"), "export const value = 1;")?;
         let mut paths = BTreeSet::new();
-        let plan = Prepared::new(&repo, store.conn(), &ex, &paths, false)?;
+        let plan = Prepared::new(&repo, store.conn(), &ex, false)?;
         store.write(|tx| {
             tx.execute(
                 "UPDATE imports SET specifier='./other' WHERE specifier='./provider'",
@@ -707,7 +732,7 @@ mod tests {
             Err(e) if e.to_string().contains("imports changed during preparation") => {}
             _ => bail!("applied stale import resolution"),
         }
-        let plan = Prepared::new(&repo, store.conn(), &ex, &paths, false)?;
+        let plan = Prepared::new(&repo, store.conn(), &ex, false)?;
         store.write(|tx| {
             tx.execute("UPDATE files SET extractor=NULL WHERE path='entry.ts'", [])?;
             Ok(())

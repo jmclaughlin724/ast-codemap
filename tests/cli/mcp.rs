@@ -628,6 +628,22 @@ fn ordered_publish_rejects_invalid_scope_before_applying_edits() -> Result<()> {
             "Stale source",
         ),
         (
+            serde_json::json!({"artifacts":[{"path":file,"content":"export const query = 2;\n"}],"expected":{(file):null}}),
+            "Stale source",
+        ),
+        (
+            serde_json::json!({"artifacts":[{"path":file,"content":null}],"expected":{(file):"0".repeat(64)}}),
+            "Stale source",
+        ),
+        (
+            serde_json::json!({"artifacts":[valid],"expected":{(file):original},"expectedHashes":{(file):null}}),
+            "expectedHashes",
+        ),
+        (
+            serde_json::json!({"artifacts":[valid],"expected":{(file):original,"src/other.ts":null}}),
+            "Unexpected preimage",
+        ),
+        (
             serde_json::json!({"artifacts":[valid],"expected":{(file):original,"./src/db/query.ts":null}}),
             "Conflicting expected source state",
         ),
@@ -687,6 +703,57 @@ fn ordered_publish_rejects_invalid_scope_before_applying_edits() -> Result<()> {
     {
         bail!("invalid publication touched disk");
     }
+    Ok(())
+}
+
+#[test]
+fn rule_only_proposals_recheck_surviving_callers_and_newly_visible_sources() -> Result<()> {
+    let f = Fixture::new()?;
+    f.init()?;
+    f.write("provider.ts", "export const x = 1;")?;
+    f.write("caller.ts", "import './provider';")?;
+    f.write(".ignore", "hidden.ts\n")?;
+    f.write("hidden.ts", "import './missing';")?;
+    for (rule, extra, error_path) in [
+        ("hidden.ts\nprovider.ts\n", None, Some("caller.ts")),
+        (
+            "hidden.ts\nprovider.ts\n",
+            Some("other.ts"),
+            Some("caller.ts"),
+        ),
+        ("hidden.ts\nprovider.ts\ncaller.ts\n", None, None),
+        ("hidden.ts\nother.ts\n", None, None),
+        ("", None, Some("hidden.ts")),
+    ] {
+        let mut proposal = vec![serde_json::json!({"path":".ignore","content":rule})];
+        if let Some(path) = extra {
+            proposal.push(serde_json::json!({"path":path,"content":"export const fresh = 1;"}));
+        }
+        let result = f.codemap(
+            &["check", "--stdin-json", "--json"],
+            &serde_json::to_string(&proposal)?,
+        )?;
+        let report: serde_json::Value = serde_json::from_slice(&result.stdout)?;
+        assert_eq!(
+            result.status.success(),
+            error_path.is_none(),
+            "{proposal:?}: {report}"
+        );
+        assert_eq!(report["ok"], error_path.is_none(), "{report}");
+        if let Some(file) = error_path {
+            assert!(
+                report["summary"]
+                    .as_str()
+                    .is_some_and(|text| text.contains(file)),
+                "{report}"
+            );
+        }
+    }
+    let bad = f.codemap(
+        &["check", "--stdin-json", "--json"],
+        r#"[{"path":".ignore","content":"{broken"}]"#,
+    )?;
+    assert!(!bad.status.success());
     Ok(())
 }
 
@@ -794,6 +861,7 @@ fn inventory_import_eligibility_matches_disk_and_proposals() -> Result<()> {
         let args = CheckEditsArgs {
             proposed_files,
             paths: Vec::new(),
+            base: None,
             repo: None,
         };
         let responses = mcp_exchange(
@@ -841,6 +909,21 @@ fn deletion_proposals_share_cli_and_mcp_verdicts_without_disk_changes() -> Resul
     f.write("caller.ts", caller)?;
     f.init()?;
     let root = f.root()?;
+    if root.join("OLD.ts").try_exists()? {
+        let alias = f.codemap(
+            &["check", "--json", "--stdin-json"],
+            r#"[{"path":"OLD.ts","content":null}]"#,
+        )?;
+        assert!(
+            !alias.status.success(),
+            "an alternate spelling cannot hide a surviving caller"
+        );
+        let duplicate = f.codemap(
+            &["check", "--json", "--stdin-json"],
+            r#"[{"path":"old.ts","content":""},{"path":"OLD.ts","content":""}]"#,
+        )?;
+        assert!(!duplicate.status.success(), "two names refer to one entry");
+    }
     for (destination, update, expected) in [
         (None, false, false),
         (Some("new.ts"), false, false),
@@ -876,6 +959,7 @@ fn deletion_proposals_share_cli_and_mcp_verdicts_without_disk_changes() -> Resul
         let args = CheckEditsArgs {
             proposed_files,
             paths: Vec::new(),
+            base: None,
             repo: None,
         };
         let responses = mcp_exchange(

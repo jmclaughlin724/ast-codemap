@@ -178,12 +178,46 @@ pub fn analyze_working_tree_paths(
     conn: &Connection,
     ex: &Extractors,
     paths: &[String],
+    baseline_commit_id: Option<gix::ObjectId>,
+    deleted_paths: &[String],
 ) -> Result<Vec<ProposedFinding>> {
-    let target_set: HashSet<String> = paths
+    let mut target_set: HashSet<String> = paths
         .iter()
         .filter(|p| Lang::from_path(Path::new(p)).is_some())
         .cloned()
         .collect();
+    let deleted_stems: Vec<String> = deleted_paths
+        .iter()
+        .filter(|p| Lang::from_path(Path::new(p)).is_some())
+        .filter_map(|p| {
+            Path::new(p)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .map(str::to_owned)
+        })
+        .collect();
+    if !deleted_stems.is_empty() {
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT f.path, i.specifier
+             FROM imports i
+             JOIN files f ON f.id = i.src
+             WHERE i.target IS NULL AND i.external = 0",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let caller: String = row.get(0)?;
+            let specifier: String = row.get(1)?;
+            if deleted_stems.iter().any(|stem| {
+                specifier == *stem
+                    || specifier.ends_with(&format!("/{stem}"))
+                    || specifier.ends_with(&format!("::{stem}"))
+                    || specifier.ends_with(&format!(".{stem}"))
+                    || specifier.contains(&format!("/{stem}."))
+            }) {
+                target_set.insert(caller);
+            }
+        }
+    }
     if target_set.is_empty() {
         return Ok(Vec::new());
     }
@@ -205,15 +239,17 @@ pub fn analyze_working_tree_paths(
     let mut sorted_paths: Vec<String> = target_set.iter().cloned().collect();
     sorted_paths.sort();
     let git = repo.open_git()?;
-    let head_commit = match &git {
-        Some(git) => {
+    let head_commit = match (baseline_commit_id, &git) {
+        (Some(id), Some(git)) => Some(git.find_commit(id)?),
+        (Some(_), None) => anyhow::bail!("baseline commit requires a git repository"),
+        (None, Some(git)) => {
             let mut head_ref = git.head()?;
             match head_ref.try_peel_to_id()? {
                 Some(id) => Some(id.object()?.peel_to_commit()?),
                 None => None,
             }
         }
-        None => None,
+        (None, None) => None,
     };
     let head_tree = match &head_commit {
         Some(commit) => Some(commit.tree()?),

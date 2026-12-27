@@ -48,19 +48,23 @@ fn file_diagnostics_with_store(
             repo.root.display()
         );
     };
-    let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    let _snapshot = store.conn().unchecked_transaction()?;
     let problems = file_problems(store.conn(), repo, &rel)?;
-    if problems.is_empty() {
-        return Ok(Some(Vec::new()));
-    }
     let indexed: Option<Vec<u8>> = store
         .conn()
         .query_row("SELECT hash FROM files WHERE path = ?1", [&rel], |r| {
             r.get(0)
         })
         .optional()?;
+    if indexed.is_none() && !crate::inventory::selection::Selection::new(repo)?.includes(&rel)? {
+        return Ok(Some(Vec::new()));
+    }
+    let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     if indexed.as_deref() != Some(blake3::hash(&bytes).as_bytes().as_slice()) {
         return Ok(None);
+    }
+    if problems.is_empty() {
+        return Ok(Some(Vec::new()));
     }
     let text = String::from_utf8(bytes).with_context(|| format!("{rel} is not UTF-8"))?;
     let diagnostics = problems
@@ -555,6 +559,32 @@ mod tests {
 
     fn span(text: &str, line: u32) -> Option<(u32, u32, u32)> {
         line_range(text, line).map(|r| (r.start.line, r.start.character, r.end.character))
+    }
+
+    #[test]
+    fn clean_results_require_the_saved_bytes_that_were_indexed() -> Result<()> {
+        use crate::inventory::Indexer;
+        use crate::repo::{Repo, init};
+        use anyhow::Context;
+
+        let tmp = tempfile::tempdir()?;
+        init(tmp.path(), false)?;
+        let repo = Repo::discover(tmp.path())?.context("fixture discovery")?;
+        let path = repo.root.join("entry.ts");
+        std::fs::write(&path, "export const x = 1;\n")?;
+        let indexer = Indexer::new()?;
+        let clean = indexer.synced_store(&repo)?;
+        assert_eq!(
+            super::file_diagnostics_with_store(&repo, &clean, &path)?,
+            Some(vec![])
+        );
+        std::fs::write(&path, "import './missing-after-sync';\n")?;
+        assert!(super::file_diagnostics_with_store(&repo, &clean, &path)?.is_none());
+        assert_eq!(super::file_diagnostics(&indexer, &path)?.len(), 1);
+        std::fs::write(&path, "export const x = 2;\n")?;
+        assert!(super::file_diagnostics_with_store(&repo, &clean, &path)?.is_none());
+        assert!(super::file_diagnostics(&indexer, &path)?.is_empty());
+        Ok(())
     }
 
     #[test]

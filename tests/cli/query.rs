@@ -74,6 +74,7 @@ fn impact_selection_expands_directories_without_crossing_boundaries() -> Result<
     let absolute = root.join("src");
     let same: Impact = f.json(&["impact", absolute.to_str().ok_or_else(|| anyhow!("path"))?])?;
     assert_eq!(tree, same);
+    assert_eq!(tree, f.json::<Impact>(&["impact", "src/nested/value.ts"])?);
     let mixed: Impact = f.json(&["impact", "src", "missing.ts"])?;
     assert_eq!(mixed.changed_not_indexed, ["missing.ts"]);
     assert_eq!(mixed.total_dependents, 1);
@@ -85,10 +86,39 @@ fn impact_selection_expands_directories_without_crossing_boundaries() -> Result<
     );
     let link: Impact = f.json(&["impact", "link"])?;
     assert_eq!(link.changed, ["link"]);
+    for alias in ["SRC", "src/nested/VALUE.ts"] {
+        let result: Impact = f.json(&["impact", alias])?;
+        if root.join(alias).try_exists()? {
+            assert_eq!(result, tree, "{alias}");
+        } else {
+            assert!(!result.selection_complete);
+        }
+    }
+    if !root.join("src/nested/VALUE.ts").try_exists()? {
+        f.write("src/nested/VALUE.ts", "export const otherValue = 2;")?;
+        let other: Impact = f.json(&["impact", "src/nested/VALUE.ts"])?;
+        assert_eq!(other.changed, ["src/nested/VALUE.ts"]);
+        assert_eq!(other.total_dependents, 0);
+    }
     let unused: Impact = f.json(&["impact", "src-2"])?;
     assert_eq!(unused.total_dependents, 0);
     assert!(unused.changed_not_indexed.is_empty());
     assert!(!f.codemap(&["impact", "../outside"], "")?.status.success());
+    Ok(())
+}
+
+#[test]
+fn impact_selection_completeness_precedes_pagination() -> Result<()> {
+    let f = Fixture::new()?;
+    f.init()?;
+    for i in 0..100 {
+        f.write(&format!("tree/file-{i:03}.ts"), "export const value = 1;")?;
+    }
+    for (path, complete) in [("tree/file-000.ts", true), ("z-missing.ts", false)] {
+        let page: Impact = f.json(&["impact", "tree", path, "--max-chars", "1100"])?;
+        assert!(page.truncated);
+        assert_eq!(page.selection_complete, complete);
+    }
     Ok(())
 }
 
@@ -1022,6 +1052,83 @@ fn oversized_manifest_reports_retry_budget_without_a_loop() -> Result<()> {
         != Some(&command)
     {
         bail!("retry did not return full manifest");
+    }
+    Ok(())
+}
+
+#[test]
+fn check_base_compares_immutable_commit_history_and_fails_closed() -> Result<()> {
+    let f = Fixture::new()?;
+    f.init()?;
+    f.write(
+        "src/base.ts",
+        "export function computeTotal(values: number[]): number {\n  let sum = 0;\n  for (const v of values) {\n    sum += v;\n  }\n  return sum;\n}\n",
+    )?;
+    f.write("src/removed.ts", "export const removedValue = 1;\n")?;
+    f.write(
+        "src/caller.ts",
+        "import { removedValue } from './removed';\nexport const used = removedValue;\n",
+    )?;
+    f.commit_all("Ada", "base")?;
+    let base_sha = String::from_utf8(
+        std::process::Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(f.root()?)
+            .output()?
+            .stdout,
+    )?
+    .trim()
+    .to_owned();
+
+    f.write(
+        "src/dup.ts",
+        "export function computeClone(values: number[]): number {\n  let sum = 0;\n  for (const v of values) {\n    sum += v;\n  }\n  return sum;\n}\n",
+    )?;
+    std::fs::remove_file(f.root()?.join("src/removed.ts"))?;
+    f.commit_all("Ada", "introduce clone and delete imported module")?;
+
+    let clean_check = f.codemap(&["check", "--json"], "")?;
+    let clean_report: serde_json::Value = serde_json::from_slice(&clean_check.stdout)?;
+    if !clean_check.status.success() || clean_report["ok"] != true {
+        bail!("clean working tree check without --base should pass: {clean_report}");
+    }
+
+    let base_check = f.codemap(&["check", "--base", &base_sha, "--json"], "")?;
+    let base_report: serde_json::Value = serde_json::from_slice(&base_check.stdout)?;
+    let diags = base_report["diagnostics"]
+        .as_array()
+        .ok_or_else(|| anyhow!("missing diagnostics array"))?;
+    let has_clone = diags.iter().any(|d| {
+        d["code"] == "codemap/duplicate-body"
+            && d["source"] == "codemap"
+            && d["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("computeClone"))
+    });
+    let has_broken_caller = diags.iter().any(|d| {
+        d["code"] == "codemap/unresolved-import"
+            && d["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("./removed"))
+    });
+    if base_check.status.success() || base_report["ok"] != false || !has_clone || !has_broken_caller
+    {
+        bail!("--base missed clone or broken caller: {base_report}");
+    }
+
+    for invalid_args in [
+        vec!["check", "--base", ""],
+        vec![
+            "check",
+            "--base",
+            "0000000000000000000000000000000000000000",
+        ],
+        vec!["check", "--base", &base_sha, "src/dup.ts"],
+    ] {
+        let out = f.codemap(&invalid_args, "")?;
+        if out.status.success() {
+            bail!("invalid --base invocation should fail closed: {invalid_args:?}");
+        }
     }
     Ok(())
 }

@@ -6,7 +6,7 @@ Accepted, 2026-12-11. The root generators have since been retired. The schema co
 
 ## Code
 
-`build.rs`, `Cargo.toml`, `schemas/package.json`, `schemas/reports/`, `schema-validation.mts`
+`build.rs`, `Cargo.toml`, `schemas/package.json`, `schemas/reports/`, `schema-validation.mts`, `schema-validation.cases.mts`
 
 ## Context
 
@@ -17,13 +17,18 @@ Accepted, 2026-12-11. The root generators have since been retired. The schema co
 - `build.rs` feeds typify the top-level `schemas/<name>.schema.json` files and the three `MANIFEST_HOOK_SCHEMAS` entries under `schemas/manifests/`. Keep those paths in `Cargo.toml`’s package include list, alongside the Codex grammar, Oxc Jest snapshot, Oxcgen patch and root `package.json`. The Rust modules in `src/generated.rs` consume the generated wire types. Other manifests and report schemas do not enter that build.
 - `npm --prefix schemas run generate` refreshes the inputs listed in `schemas/package.json`. The two Codex generators resolve the root npm lockfile version by default. Oxc uses `Cargo.lock`; the Claude generator uses the SDK installed from `schemas/package-lock.json`. The command also retrieves external schemas and is not an offline freshness check. [Schema drift](../../.github/workflows/schema-drift.yml) deliberately selects newer SDK and release inputs. A drift result is not a substitute for testing the checked-in contracts.
 - Compare the hand-maintained Codex tools and Hermes projections with their pinned sources when changing them. `schemas/codex-tools.schema.json` reflects the command field, both `SpawnAgentArgs` layouts and tagged text items from the pinned Codex Rust handlers and protocol. The hook uses the prompt fields, not a second implementation of Codex agent creation. [Antigravity’s native tables](https://antigravity.google/docs/hooks.md) describe `invoke_subagent` as a `Subagents` array. The Antigravity adapter validates the batch before enriching it, not one tool call per spec.
+- Install both locks (`npm ci` and `npm --prefix schemas ci`). `npm run test:contracts` runs `generate:local` in a private fixture, compares all six Claude and Antigravity hook, tool and manifest schemas with the snapshots and exercises a stale TypeScript owner. This does not refresh network inputs. `cargo test --locked --example agent_vs_codemap` checks the report schema against `VisualWidgets` without running a benchmark.
 - `npm run test:contracts` derives the expected TypeScript inventories from the schema inputs, then compares the formatted compiler output with each declaration. Neither compiler changes the JSON inputs. The documentation compiler uses `compileFromFile` with `additionalProperties: false` and no banner for `docs/_generated/**/*.schema.json`, `schemas/manifests/*.schema.json` and `schemas/reports/visual-widgets.schema.json`. The CLI uses a different filename convention for unnamed roots.
-- After regenerating the Rust-owned inputs, refresh only named files in `docs/_generated/types/` from the repository root. The selector accepts comma-separated output basenames, refuses unknown names and is disabled in CI. Verify again without the selector:
+- After regenerating the Rust-owned inputs, refresh only named files in `docs/_generated/types/` from the repository root. List each output basename once, including any new declarations. The [documentation check](../../schema-validation.cases.mts) rejects unknown names and disables updates in CI. Without a selector it only verifies the checked-in files:
 
   ```sh
   CODEMAP_UPDATE_DOC_TYPE=impact.input.schema.ts,impact.output.schema.ts node --test --test-name-pattern='documentation compiler' schema-validation.cases.mts
   npm run test:contracts
   ```
+
+  The check compiles and formats the entire set before publishing. It rejects missing or stale unselected declarations, extra files, links and changes to the output directory or its files during compilation. Review any conflict before retrying.
+
+  Updates stage in the private sibling directory `docs/_generated/types.update/`. The check compares the original files’ identities and bytes before installing replacements without overwriting newly created paths. Publication is **not** atomic across files. A failed update attempts to restore the original files. If rollback conflicts or the process stops, inspect the staging directory and its `.prior` files before reconciling changes and rerunning the check.
 
 - For every other report in `schemas/reports/`, derive the sibling `.schema.ts` from `.schema.json` using the CLI naming convention. For example:
 
