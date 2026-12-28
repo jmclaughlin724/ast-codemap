@@ -234,3 +234,20 @@ pub struct IndexOutput {
     #[serde(rename = "database")]
     _database: String,
 }
+
+#[cfg(unix)]
+pub struct ModeGuard(pub PathBuf);
+
+#[cfg(unix)]
+impl Drop for ModeGuard {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(err) = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755))
+        {
+            eprintln!(
+                "failed restoring permissions on {}: {err}",
+                self.0.display()
+            );
+        }
+    }
+}

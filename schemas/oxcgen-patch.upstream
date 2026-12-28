@@ -1,4 +1,4 @@
-0.7.5 e6784a9cfb1c59ce7502abc839e0c72f71a437ba 0bfabf5dcc208440c721b018cfb34fb0c7db48dbac7a1e2395d2d2186f433867
+0.8.1 fb7bbc7d260f94bc2eb7e9d29aedc81bb2300cde c7bea8e7cdda58d8d9d91d3aa92653b4f67353a2127d689952722df78cdfaf18
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -32,6 +32,7 @@ pub struct EditOp {
 pub struct V4aHunk {
     pub header: Option<String>,
     pub lines: Vec<String>,
+    pub eof: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -358,7 +359,7 @@ where
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[schemars(
-    description = "Single file write, search/replace edit, or deletion inside an atomic publication transaction. Provide either `content` (string to write, null to delete) or non-empty `edits`; never both."
+    description = "Single file write, search/replace edit, or deletion in a journaled publication. Provide either `content` (string to write, null to delete) or non-empty `edits`; never both."
 )]
 pub struct PublishArtifact {
     #[schemars(description = "Project-relative path of the file to create, update, or delete.")]
@@ -372,7 +373,11 @@ pub struct PublishArtifact {
         description = "Whole-file UTF-8 content to write, or null to delete an existing file. Mutually exclusive with `edits`."
     )]
     pub content: Option<Option<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[schemars(
         description = "Optional expected SHA-256 hex digest of the final output bytes (or null for deletion), verified before commit."
     )]
@@ -387,8 +392,9 @@ pub struct PublishArtifact {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[schemars(
-    description = "Atomic multi-file publication request supporting whole-file content, null deletions, and per-file search/replace edits with compare-and-swap expected hashes."
+    description = "Multi-file publication request supporting whole-file content, null deletions, and per-file search/replace edits with compare-and-swap expected hashes. Verify the complete edit set and replace files individually with journaled recovery. Readers can observe intermediate states."
 )]
+#[schemars(deny_unknown_fields)]
 pub struct PublishRequest {
     #[schemars(
         description = "Non-empty list of file artifacts to write, edit, or delete in one verified transaction."
@@ -410,11 +416,18 @@ pub struct PublishRequest {
     pub format: Option<bool>,
 }
 
-
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[schemars(
+    description = "Stable caller-generated key for one write intent, at most 256 bytes. Reuse across reconnects to reconcile the original outcome without repeating it; not a transport ID or authorization."
+)]
+pub struct OperationId(String);
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
+#[schemars(deny_unknown_fields)]
 pub struct PublishParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation_id: Option<OperationId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(description = "Optional project root directory override for this request.")]
     pub cwd: Option<String>,
@@ -698,6 +711,22 @@ fn has_protected_internal_segment(rel_path: &str) -> bool {
         .any(|segment| protected_segment(segment) == ".git" || is_ntfs_short_name(segment))
 }
 
+pub fn confined_entry(root: &Path, rel: &str) -> Result<PathBuf, String> {
+    let path = confined_path(root, rel, false)?;
+    let parent = path.parent().ok_or("missing project directory")?;
+    let name = path.file_name().ok_or("missing project filename")?;
+    let entry = canonical_best_effort(parent).join(name);
+    let relative = entry
+        .strip_prefix(canonical_best_effort(root))
+        .map_err(|_| format!("path escapes project root via symlink: {rel}"))?;
+    if has_protected_internal_segment(&normalize_canonical_spelling(
+        relative.to_str().ok_or("invalid path encoding")?,
+    )) {
+        return Err(format!("protected path via symlink: {rel}"));
+    }
+    Ok(entry)
+}
+
 pub fn confined_path(root: &Path, rel: &str, allow_internal: bool) -> Result<PathBuf, String> {
     let clean = assert_project_relative(rel)?;
     if !allow_internal && has_protected_internal_segment(&clean) {
@@ -744,12 +773,12 @@ pub fn normalize_expected_map(
     for (raw_path, expected_hash) in expected {
         let rel = assert_project_relative(raw_path)?;
         let key = protected_path(&rel);
-        if let Some(prev) = normalized.get(&key)
-            && prev != expected_hash
-        {
+        if let Some(previous) = normalized.insert(key, expected_hash.clone()) {
+            if &previous == expected_hash {
+                return Err(format!("Duplicate publication path: {rel}"));
+            }
             return Err(format!("Conflicting expected source state: {rel}"));
         }
-        normalized.insert(key, expected_hash.clone());
     }
     Ok(normalized)
 }

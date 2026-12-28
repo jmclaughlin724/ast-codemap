@@ -1,25 +1,22 @@
+mod link_plan;
+
 use super::{
     SyncReport,
-    discovery::{self, Candidate, ManifestKind, Scan, Stamp, generated_paths},
+    discovery::{self, Candidate, Scan, Stamp},
     extractor_identity, index_notes,
-    linking::{JsRelink, LinkedImport, link_go, link_python, link_rust},
-    persistence::{update_file_metadata, write_file, write_non_code_file},
-    workspace::{NpmPackages, cargo_metadata, go_modules, npm_packages},
+    persistence::{refresh_files_revision, write_file, write_non_code_file},
+    workspace::{NpmPackages, npm_packages},
 };
 use crate::{
-    facts::{Extracted, ImportKind},
+    facts::Extracted,
     lang::{Extractors, js, tags},
     repo::{self, Lang, Repo},
-    resolve::{go, rust},
     store::{delete_meta, get_meta, set_meta},
 };
 use anyhow::{Context, Result, bail};
 use rayon::iter::{IntoParallelRefIterator, ParallelIterator};
 use rusqlite::{Connection, Transaction, params};
-use std::{
-    collections::{BTreeSet, HashMap, HashSet},
-    path::Path,
-};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[derive(PartialEq, Eq)]
 struct Stored {
@@ -45,15 +42,6 @@ enum Work {
         content_changed: bool,
         x: Box<Extracted>,
     },
-}
-
-fn fingerprint<'a>(parts: impl Iterator<Item = &'a str>) -> String {
-    let mut h = blake3::Hasher::new();
-    for p in parts {
-        h.update(p.as_bytes());
-        h.update(b"\n");
-    }
-    h.finalize().to_hex().to_string()
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -151,23 +139,17 @@ impl State {
     }
 }
 
-enum RustLink {
-    Cached,
-    Refresh(rust::WorkspacesResult),
-}
-
-struct Links {
-    previous: Option<HashSet<LinkedImport>>,
-    js: Option<JsRelink>,
-    rust: Option<RustLink>,
-    go: Option<go::Modules>,
-    python: bool,
-    generated: HashSet<String>,
-    aux_fp: String,
-    js_cfg_fp: String,
-    cargo_fp: String,
-    py_fp: String,
-    go_fp: String,
+struct LinkInputs<'a> {
+    repo: &'a Repo,
+    conn: &'a Connection,
+    ex: &'a Extractors,
+    state: &'a State,
+    scan: &'a Scan,
+    js_workspaces: &'a HashMap<String, js::WorkspacePkg>,
+    extractor: &'a str,
+    full: bool,
+    sync_dirty: bool,
+    added_any: bool,
 }
 
 pub(super) struct Prepared {
@@ -176,7 +158,7 @@ pub(super) struct Prepared {
     scan: Scan,
     removed: Vec<String>,
     work: Vec<Work>,
-    links: Option<Links>,
+    links: Option<link_plan::Links>,
     notes: Vec<(&'static str, Option<String>)>,
     extractor: &'static str,
 }
@@ -210,61 +192,17 @@ impl Prepared {
             })
             .collect();
 
-        let manifests_fp = fingerprint(scan.manifests.iter().map(|m| m.stamp.as_str()));
-        let cargo_fp = fingerprint(
-            scan.manifests
-                .iter()
-                .filter(|m| m.kind == ManifestKind::Cargo)
-                .map(|m| m.stamp.as_str())
-                .chain(
-                    scan.candidates
-                        .iter()
-                        .filter(|c| c.lang == Some(Lang::Rust))
-                        .map(|c| c.rel.as_str()),
-                ),
-        );
-        let go_fp = fingerprint(
-            scan.manifests
-                .iter()
-                .filter(|m| m.kind == ManifestKind::Go)
-                .map(|m| m.stamp.as_str()),
-        );
-        let py_fp = fingerprint(
-            scan.manifests
-                .iter()
-                .filter(|m| m.kind == ManifestKind::Python)
-                .map(|m| m.stamp.as_str()),
-        );
-        let js_cfg_fp = fingerprint(
-            scan.manifests
-                .iter()
-                .filter(|m| m.kind == ManifestKind::Npm)
-                .map(|m| m.stamp.as_str())
-                .chain(scan.ts_configs.iter().map(|c| c.stamp.as_str()))
-                .chain(scan.jest_configs.iter().map(|c| c.stamp.as_str())),
-        );
-        let attrs_fp = &scan.attributes;
-        let aux_fp =
-            fingerprint([manifests_fp.as_str(), js_cfg_fp.as_str(), attrs_fp.as_str()].into_iter());
-        let js_cfg_changed = full || state.js.as_ref() != Some(&js_cfg_fp);
-        let cargo_changed = state.cargo.as_ref() != Some(&cargo_fp);
-        let go_changed = state.go.as_ref() != Some(&go_fp);
-        let python_changed = state.python.as_ref() != Some(&py_fp);
-        let aux_changed = state.aux.as_ref() != Some(&aux_fp)
-            || js_cfg_changed
-            || cargo_changed
-            || go_changed
-            || python_changed;
+        let fps = link_plan::Fingerprints::compute(&scan, &state, full);
         let added_any = changed.iter().any(|c| !existing.contains_key(&c.rel));
 
-        if !removed.is_empty() || !changed.is_empty() || aux_changed || sync_dirty {
+        if !removed.is_empty() || !changed.is_empty() || fps.aux_changed || sync_dirty {
             ex.resolvers.clear_cache();
         }
 
         let npm_read = changed
             .iter()
             .any(|c| matches!(c.lang, Some(Lang::TypeScript | Lang::JavaScript)))
-            || js_cfg_changed
+            || fps.js_cfg_changed
             || sync_dirty
             || added_any
             || !state.jest_cached
@@ -283,8 +221,8 @@ impl Prepared {
         let mut work = state.extract(repo, ex, &changed, &js_workspaces, extractor, full)?;
 
         let mut notes = Vec::new();
-        if js_cfg_changed || sync_dirty {
-            let js_note = tsconfig_note(repo, ex, &scan);
+        if fps.js_cfg_changed || sync_dirty {
+            let js_note = link_plan::tsconfig_note(repo, ex, &scan);
             let npm_note = (!npm_errors.is_empty()).then(|| {
                 format!(
                     "package.json files that could not be read: {}",
@@ -293,7 +231,7 @@ impl Prepared {
             });
             notes.extend([("js_note", js_note), ("npm_note", npm_note)]);
         }
-        if js_cfg_changed || !state.jest_cached {
+        if fps.js_cfg_changed || !state.jest_cached {
             notes.push(("jest_configs", Some(serde_json::to_string(&jest_configs)?)));
             notes.push((
                 "jest_note",
@@ -302,87 +240,21 @@ impl Prepared {
         }
         let structural =
             !removed.is_empty() || work.iter().any(|w| !matches!(w, Work::Touch { .. }));
-        let needs_relink = structural || aux_changed || sync_dirty;
+        let needs_relink = structural || fps.aux_changed || sync_dirty;
         let links = if needs_relink {
-            let mut touched_langs: HashSet<_> = removed
-                .iter()
-                .filter_map(|p| Lang::from_path(Path::new(p)))
-                .collect();
-            for item in &work {
-                if let Work::Extract { lang, .. } = item {
-                    touched_langs.insert(*lang);
-                }
-            }
-            let membership = added_any || !removed.is_empty();
-            let needs_link = |lang| {
-                sync_dirty
-                    || touched_langs.contains(&lang)
-                    || (membership && scan.candidates.iter().any(|c| c.lang == Some(lang)))
+            let inputs = LinkInputs {
+                repo,
+                conn,
+                ex,
+                state: &state,
+                scan: &scan,
+                js_workspaces: &js_workspaces,
+                extractor,
+                full,
+                sync_dirty,
+                added_any,
             };
-            let js =
-                if !full && !existing.is_empty() && (js_cfg_changed || sync_dirty || membership) {
-                    let replaced = removed
-                        .iter()
-                        .chain(work.iter().filter_map(|w| match w {
-                            Work::Extract { rel, .. } => Some(rel),
-                            _ => None,
-                        }))
-                        .cloned()
-                        .collect();
-                    let js =
-                        JsRelink::prepare(repo, conn, &ex.resolvers, &js_workspaces, replaced)?;
-                    if !js.reextract.is_empty() {
-                        let refresh: Vec<_> = scan
-                            .candidates
-                            .iter()
-                            .filter(|c| js.reextract.contains(&c.rel))
-                            .collect();
-                        work.retain(
-                            |w| !matches!(w, Work::Touch { rel, .. } if js.reextract.contains(rel)),
-                        );
-                        work.extend(state.extract(
-                            repo,
-                            ex,
-                            &refresh,
-                            &js_workspaces,
-                            extractor,
-                            true,
-                        )?);
-                    }
-                    Some(js)
-                } else {
-                    None
-                };
-            let rust = (needs_link(Lang::Rust) || cargo_changed).then(|| {
-                if cargo_changed || sync_dirty {
-                    RustLink::Refresh(cargo_metadata(repo, &scan.manifests))
-                } else {
-                    RustLink::Cached
-                }
-            });
-            let go =
-                (needs_link(Lang::Go) || go_changed).then(|| go_modules(repo, &scan.manifests));
-            let python = sync_dirty || touched_langs.contains(&Lang::Python) || python_changed;
-            let previous = (!existing.is_empty() && (membership || aux_changed || sync_dirty))
-                .then(|| LinkedImport::load(conn))
-                .transpose()?;
-            let generated = generated_paths(repo, scan.candidates.iter().map(|c| c.rel.as_str()))?
-                .into_iter()
-                .map(str::to_owned)
-                .collect();
-            Some(Links {
-                previous,
-                js,
-                rust,
-                python,
-                go,
-                generated,
-                aux_fp,
-                js_cfg_fp,
-                cargo_fp,
-                py_fp,
-                go_fp,
-            })
+            Some(fps.plan_links(&inputs, &removed, &mut work)?)
         } else {
             None
         };
@@ -426,8 +298,8 @@ impl Prepared {
         if self.full {
             tx.execute("DELETE FROM files", [])?;
         }
-        if let Some(js) = self.links.as_mut().and_then(|links| links.js.take()) {
-            js.apply(tx)?;
+        if let Some(links) = self.links.as_mut() {
+            links.apply_js(tx)?;
         }
         let Self {
             scan,
@@ -481,41 +353,19 @@ impl Prepared {
             }
         }
         report.removed += removed.len();
+        let mutated_files = self.full || !removed.is_empty() || !work.is_empty() || links.is_some();
 
         if let Some(links) = links {
-            if let Some(refresh) = links.rust {
-                let metadata = match refresh {
-                    RustLink::Cached => None,
-                    RustLink::Refresh(result) => Some(result),
-                };
-                link_rust(repo, tx, &scan.manifests, metadata, &links.cargo_fp)?;
-            }
-            if links.python {
-                link_python(tx, &scan.manifests, &links.py_fp)?;
-            }
-            if let Some(modules) = links.go {
-                link_go(tx, modules, &links.go_fp)?;
-            }
-            if let Some(previous) = links.previous {
-                let current = LinkedImport::load(tx)?;
-                verify.extend(
-                    previous
-                        .symmetric_difference(&current)
-                        .map(|link| link.caller.clone()),
-                );
-            }
-            update_file_metadata(tx, &scan.manifests, &links.generated)?;
-            set_meta(tx, "aux_fingerprint", &links.aux_fp)?;
-            set_meta(tx, "js_config_fingerprint", &links.js_cfg_fp)?;
-            if self.state.dirty {
-                delete_meta(tx, "sync_dirty")?;
-            }
+            links.apply_remaining(repo, tx, &scan.manifests, self.state.dirty, verify)?;
         }
         for (key, note) in notes {
             match note {
                 Some(value) => set_meta(tx, key, &value)?,
                 None => delete_meta(tx, key)?,
             }
+        }
+        if mutated_files || get_meta(tx, "files_revision")?.is_none() {
+            refresh_files_revision(tx)?;
         }
         report.read_totals(tx)?;
         changed_paths.sort();
@@ -546,36 +396,6 @@ impl SyncReport {
             .try_into()?;
         Ok(())
     }
-}
-
-fn tsconfig_note(repo: &Repo, ex: &Extractors, scan: &Scan) -> Option<String> {
-    let failures: BTreeSet<String> = scan
-        .ts_configs
-        .iter()
-        .flat_map(|c| {
-            match ex
-                .resolvers
-                .of(ImportKind::Static)
-                .resolve_tsconfig(repo.root.join(&c.rel))
-            {
-                Ok(tsconfig) => tsconfig
-                    .diagnostics()
-                    .iter()
-                    .map(|d| {
-                        let at = d.path.strip_prefix(&repo.root).unwrap_or(&d.path);
-                        format!("{}: {}", at.display(), d.error)
-                    })
-                    .collect(),
-                Err(e) => vec![format!("{}: {e}", c.rel)],
-            }
-        })
-        .collect();
-    (!failures.is_empty()).then(|| {
-        format!(
-            "tsconfig files the resolver could not load: {}",
-            failures.into_iter().collect::<Vec<_>>().join("; ")
-        )
-    })
 }
 
 #[cfg(test)]

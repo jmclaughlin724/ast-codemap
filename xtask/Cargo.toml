@@ -6,22 +6,18 @@ edition = "2024"
 rust-version = "1.100.0"
 
 [dependencies]
-anyhow = "1.0.105"
+anyhow = { workspace = true }
 
 [dev-dependencies]
 codemap = { package = "ast-codemap", path = ".." }
 jsonschema = { version = "0.67", default-features = false }
-oxc = { version = "0.164", default-features = false, features = [
-  "codegen",
-  "isolated_declarations",
-  "semantic",
-] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-toml = "1.2"
-tree-sitter = "0.27"
-tree-sitter-python = "0.25"
-tree-sitter-rust = "0.24"
+oxc = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+tree-sitter = { workspace = true }
+tree-sitter-python = { workspace = true }
+tree-sitter-rust = { workspace = true }
 
 [lints]
 workspace = true

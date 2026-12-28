@@ -1,3 +1,4 @@
+mod cohesion;
 mod hooks;
 mod index;
 mod lang;
@@ -5,5 +6,6 @@ mod lang;
 mod launcher;
 mod lsp;
 mod mcp;
+mod proposals;
 mod query;
 mod support;

@@ -1,6 +1,6 @@
 pub mod discovery;
 pub(crate) mod linking;
-mod persistence;
+pub(crate) mod persistence;
 pub(crate) mod selection;
 mod sync;
 pub(crate) mod workspace;

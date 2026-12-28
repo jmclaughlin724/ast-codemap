@@ -148,6 +148,15 @@ pub enum Command {
         stdin_json: bool,
         #[arg(
             long,
+            value_name = "PATH",
+            conflicts_with = "stdin_json",
+            help = "Read a JSON array of proposals with path and content fields from a UTF-8 file instead of stdin"
+        )]
+        proposals_file: Option<PathBuf>,
+        #[arg(long, help = "Omit advisory cohesion reviews from the summary output")]
+        findings_only: bool,
+        #[arg(
+            long,
             value_name = "REV",
             help = "Compare the candidate work tree against an immutable git revision instead of only uncommitted changes"
         )]

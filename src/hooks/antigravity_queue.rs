@@ -371,3 +371,70 @@ pub fn queue_hook_error(raw_ok: Option<&str>, msg: &str) -> Result<()> {
         msg,
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use anyhow::{Result, bail};
+
+    use super::{drain_diagnostics, queue_diagnostic};
+
+    #[test]
+    fn antigravity_drain_is_atomic_under_concurrent_append() -> Result<()> {
+        let dir = tempfile::TempDir::new()?;
+        let art = dir
+            .path()
+            .to_str()
+            .ok_or_else(|| anyhow::anyhow!("tempdir not utf-8"))?
+            .to_string();
+        let writers = 4usize;
+        let per_writer = 25usize;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::scope(|s| -> Result<()> {
+            for w in 0..writers {
+                let art_w = art.clone();
+                s.spawn(move || -> Result<()> {
+                    for i in 0..per_writer {
+                        queue_diagnostic(
+                            Some(&art_w),
+                            Some("c"),
+                            None,
+                            None,
+                            &format!("w{w}-i{i}"),
+                        )?;
+                    }
+                    Ok(())
+                });
+            }
+            let art_r = art.clone();
+            let drainer = s.spawn(move || -> Result<Vec<String>> {
+                let mut seen = Vec::new();
+                for _ in 0..50 {
+                    if let Some(chunk) = drain_diagnostics(None, &[], Some(&art_r), Some("c"))? {
+                        seen.extend(chunk.lines().map(str::to_string));
+                    }
+                    std::thread::yield_now();
+                }
+                Ok(seen)
+            });
+            let partial = drainer
+                .join()
+                .map_err(|_| anyhow::anyhow!("drainer panicked"))??;
+            tx.send(partial)?;
+            Ok(())
+        })?;
+        let mut collected = rx.recv()?;
+        if let Some(rest) = drain_diagnostics(None, &[], Some(&art), Some("c"))? {
+            collected.extend(rest.lines().map(str::to_string));
+        }
+        let unique: std::collections::BTreeSet<String> = collected.iter().cloned().collect();
+        if unique.len() != writers * per_writer || collected.len() != writers * per_writer {
+            bail!(
+                "atomic drain lost or duplicated lines: got {} ({} unique), want {}",
+                collected.len(),
+                unique.len(),
+                writers * per_writer
+            );
+        }
+        Ok(())
+    }
+}

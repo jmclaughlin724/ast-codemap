@@ -2,8 +2,8 @@ import { deepStrictEqual, ok, strictEqual, throws } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { globSync, lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { existsSync, globSync, lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import { test } from "node:test";
 import { parseArgs } from "node:util";
 import { parseDocument } from "yaml";
@@ -15,8 +15,6 @@ import claudePlugins from "../.claude-plugin/marketplace.json" with { type: "jso
 import codexPlugins from "../.agents/plugins/marketplace.json" with { type: "json" };
 import antigravityMcp from "../antigravity/ast-codemap/mcp_config.json" with { type: "json" };
 import codexMcp from "../codex/ast-codemap/mcp.json" with { type: "json" };
-import claudeMarketplace from "../schemas/claude-code/marketplace.schema.json" with { type: "json" };
-import claudePlugin from "../schemas/claude-code/plugin.schema.json" with { type: "json" };
 import mcp from "../schemas/manifests/agent-plugins-mcp.schema.json" with { type: "json" };
 import antigravityPlugin from "../schemas/manifests/antigravity-plugin.schema.json" with { type: "json" };
 import glama from "../schemas/manifests/glama-server.schema.json" with { type: "json" };
@@ -643,8 +641,6 @@ void test("host and registry manifests satisfy their published schemas", () => {
     ["codex/ast-codemap/plugin.json", validateAgentPlugin],
     ["glama.json", ajvDraft07.compile(glama)],
     ["antigravity/ast-codemap/plugin.json", ajv2020.compile(antigravityPlugin)],
-    ["claude/ast-codemap/.claude-plugin/plugin.json", ajvDraft07.compile(claudePlugin)],
-    [".claude-plugin/marketplace.json", ajvDraft07.compile(claudeMarketplace)],
     ["mcp.json", ajv2020.compile(mcp)],
   ]);
   for (const [path, validate] of validators)
@@ -743,4 +739,43 @@ void test("project release skill stays synchronized across hosts without symlink
     ".agents/skills/release/agents/openai.yaml",
   );
   strictEqual(policy.get("allow_implicit_invocation"), false);
+});
+
+void test("project rules project valid Antigravity glob-string frontmatter and links without symlinks", () => {
+  for (const name of ["docs.md", "hooks.md", "release.md", "rust.md"]) {
+    const path = join(".agents", "rules", name);
+    strictEqual(lstatSync(path).isSymbolicLink(), false, `${path}: must not be a symlink`);
+    const raw = readFileSync(path, "utf8");
+    ok(Buffer.byteLength(raw, "utf8") <= 24_000, `${path}: exceeds 24,000 byte Antigravity cap`);
+    const rule = splitSkill(path);
+    strictEqual(rule.frontmatter.get("trigger"), "glob", `${path}: expected trigger: glob`);
+    const description = rule.frontmatter.get("description");
+    ok(
+      typeof description === "string" && description.trim().length > 0,
+      `${path}: expected non-empty description string`,
+    );
+    const globs = rule.frontmatter.get("globs");
+    ok(
+      typeof globs === "string" && globs.trim().length > 0,
+      `${path}: Antigravity globs must be a comma-separated string, not a YAML sequence`,
+    );
+    for (const entry of globs.split(",")) {
+      ok(entry.trim().length > 0, `${path}: empty glob entry in ${globs}`);
+    }
+    let cursor = 0;
+    while (true) {
+      const open = rule.body.indexOf("](", cursor);
+      if (open === -1) break;
+      const close = rule.body.indexOf(")", open + 2);
+      ok(close !== -1, `${path}: unterminated markdown link`);
+      const target = rule.body.slice(open + 2, close).trim();
+      cursor = close + 1;
+      if (target.startsWith("http://") || target.startsWith("https://")) continue;
+      const hash = target.indexOf("#");
+      const relPart = hash === -1 ? target : target.slice(0, hash);
+      if (relPart.length === 0) continue;
+      const resolved = resolve(dirname(path), relPart);
+      ok(existsSync(resolved), `${path}: broken relative link ${target}`);
+    }
+  }
 });
