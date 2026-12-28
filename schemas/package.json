@@ -13,7 +13,7 @@
     "generate:local-manifests": "bash -eo pipefail -c 'mkdir -p manifests && ts-json-schema-generator -p node_modules/@anthropic-ai/claude-agent-sdk/sdk.d.ts -t SyncHookJSONOutput --jsDoc none -o manifests/claude-sync-hook-output.schema.json && ts-json-schema-generator -p node_modules/@anthropic-ai/claude-agent-sdk/sdk.d.ts -t Settings --jsDoc none | jq '\"'\"'{ \"$schema\": .[\"$schema\"], title: \"ClaudePluginHooksManifest\", type: \"object\", additionalProperties: false, required: [\"hooks\"], properties: { description: { type: \"string\" }, hooks: .definitions.Settings.properties.hooks } }'\"'\"' > manifests/claude-plugin-hooks.schema.json && ts-json-schema-generator -p antigravity-hooks.ts -t AntigravityHooksManifest --jsDoc none -o manifests/antigravity-hooks-manifest.schema.json'"
   },
   "devDependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.356",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.358",
     "ts-json-schema-generator": "^3.0.0"
   }
 }
