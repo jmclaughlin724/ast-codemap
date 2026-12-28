@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { BUILTIN_TOOL_NAMES } from "@anthropic-ai/claude-agent-sdk";
 import { format } from "oxfmt";
+import { parseDocument, stringify } from "yaml";
 import type { AntigravityHooksManifest } from "../../docs/_generated/types/antigravity-hooks-manifest.schema.ts";
 import { ajvDraft07, validateAntigravityHooksManifest } from "../../schema-validation.mts";
 import { identifier } from "./naming/identifier.mts";
@@ -13,6 +14,19 @@ const HOOKS_DIR = import.meta.dirname;
 const SETTINGS = join(PROJECT_ROOT, ".claude", "settings.json");
 const ANTIGRAVITY_HOOKS = join(PROJECT_ROOT, ".agents", "hooks.json");
 const ANTIGRAVITY_RUNNER = join(HOOKS_DIR, "antigravity", "index.mts");
+const CLAUDE_RULES_DIR = join(PROJECT_ROOT, ".claude", "rules");
+const ANTIGRAVITY_RULES_DIR = join(PROJECT_ROOT, ".agents", "rules");
+const CLAUDE_SKILLS_DIR = join(PROJECT_ROOT, ".claude", "skills");
+const ANTIGRAVITY_SKILLS_DIR = join(PROJECT_ROOT, ".agents", "skills");
+const MANUAL_WORKFLOW_PREFIX =
+  "Manual workflow — invoke only when explicitly requested by the user. ";
+const MAX_GLOB_EXPANSIONS = 1000;
+const RULE_DESCRIPTIONS = new Map<string, string>([
+  ["rust", "Rust boundaries, generated wire types, storage sync, and workspace lints."],
+  ["hooks", "Shipped agent lifecycle hooks and project hook generation."],
+  ["docs", "Documentation sources, generated references, and Blume site checks."],
+  ["release", "Self-contained plugins, manifest consistency, and release verification."],
+]);
 
 const NO_ON_FAILURE = new Set(["Stop", "SubagentStop", "TaskCompleted", "TeammateIdle"]);
 
@@ -370,6 +384,185 @@ function antigravityHooksText(): string {
   return JSON.stringify(manifest);
 }
 
+function expandBraces(pattern: string): string[] {
+  let openIdx = -1;
+  let closeIdx = -1;
+  let depth = 0;
+  const choices: string[] = [];
+  let choiceStart = -1;
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i];
+    if (ch === "{") {
+      if (depth === 0) {
+        openIdx = i;
+        choiceStart = i + 1;
+      }
+      depth += 1;
+    } else if (ch === ",") {
+      if (depth === 1 && choiceStart >= 0) {
+        choices.push(pattern.slice(choiceStart, i));
+        choiceStart = i + 1;
+      }
+    } else if (ch === "}") {
+      if (depth === 0) {
+        throw new Error(`unbalanced closing brace in glob pattern: ${pattern}`);
+      }
+      depth -= 1;
+      if (depth === 0) {
+        if (choiceStart >= 0) {
+          choices.push(pattern.slice(choiceStart, i));
+        }
+        closeIdx = i;
+        break;
+      }
+    }
+  }
+  if (depth !== 0) {
+    throw new Error(`unbalanced opening brace in glob pattern: ${pattern}`);
+  }
+  if (openIdx < 0 || closeIdx < 0) {
+    return [pattern];
+  }
+  if (choices.length < 2) {
+    throw new Error(`invalid brace group in glob pattern: ${pattern}`);
+  }
+  const prefix = pattern.slice(0, openIdx);
+  const suffix = pattern.slice(closeIdx + 1);
+  const expanded: string[] = [];
+  for (const choice of choices) {
+    for (const tail of expandBraces(`${prefix}${choice}${suffix}`)) {
+      expanded.push(tail);
+      if (expanded.length > MAX_GLOB_EXPANSIONS) {
+        throw new Error(`glob brace expansion exceeded ${String(MAX_GLOB_EXPANSIONS)}: ${pattern}`);
+      }
+    }
+  }
+  return expanded;
+}
+
+function expandAntigravityGlobs(paths: readonly string[]): string {
+  const seen = new Set<string>();
+  const normalizedList: string[] = [];
+  for (const rawPattern of paths) {
+    for (const expanded of expandBraces(rawPattern.trim())) {
+      let normalized = expanded;
+      if (normalized.startsWith("/")) {
+        normalized = `**/${normalized.slice(1)}`;
+      } else if (normalized.includes("/") && !normalized.startsWith("**/")) {
+        normalized = `**/${normalized}`;
+      }
+      if (!seen.has(normalized)) {
+        seen.add(normalized);
+        normalizedList.push(normalized);
+      }
+    }
+  }
+  return normalizedList.join(", ");
+}
+
+function antigravityRuleOutputs(): { path: string; text: string }[] {
+  const entries = readdirSync(CLAUDE_RULES_DIR)
+    .filter((file) => file.endsWith(".md"))
+    .toSorted();
+  return entries.map((file) => {
+    const stem = file.slice(0, -".md".length);
+    const description = RULE_DESCRIPTIONS.get(stem);
+    if (description === undefined) {
+      throw new Error(`missing Antigravity rule description for .claude/rules/${file}`);
+    }
+    const source = readFileSync(join(CLAUDE_RULES_DIR, file), "utf8");
+    const prefix = "---\n";
+    if (!source.startsWith(prefix)) {
+      throw new Error(`.claude/rules/${file} must start with YAML frontmatter`);
+    }
+    const end = source.indexOf("\n---\n", prefix.length);
+    if (end === -1) {
+      throw new Error(`.claude/rules/${file} is missing a closing frontmatter fence`);
+    }
+    const parsed: unknown = parseDocument(source.slice(prefix.length, end)).toJS();
+    if (typeof parsed !== "object" || parsed === null || !("paths" in parsed)) {
+      throw new Error(`.claude/rules/${file} frontmatter must define paths`);
+    }
+    const rawPaths = parsed.paths;
+    if (!Array.isArray(rawPaths) || rawPaths.length === 0) {
+      throw new Error(`.claude/rules/${file} frontmatter paths must be a non-empty list`);
+    }
+    const globs: string[] = [];
+    for (const item of rawPaths) {
+      if (typeof item !== "string" || item.length === 0) {
+        throw new Error(`.claude/rules/${file} frontmatter paths must be non-empty strings`);
+      }
+      globs.push(item);
+    }
+    const body = source
+      .slice(end + "\n---\n".length)
+      .replaceAll("](../hooks/", "](../../.claude/hooks/");
+    const header = stringify(
+      {
+        trigger: "glob",
+        description,
+        globs: expandAntigravityGlobs(globs),
+      },
+      { lineWidth: 0 },
+    ).trimEnd();
+    return {
+      path: join(ANTIGRAVITY_RULES_DIR, file),
+      text: `---\n${header}\n---\n${body}`,
+    };
+  });
+}
+
+function antigravitySkillOutputs(): { path: string; text: string }[] {
+  const dirs = readdirSync(CLAUDE_SKILLS_DIR, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .toSorted();
+  const outputs: { path: string; text: string }[] = [];
+  for (const name of dirs) {
+    const sourcePath = join(CLAUDE_SKILLS_DIR, name, "SKILL.md");
+    const source = readFileSync(sourcePath, "utf8");
+    const prefix = "---\n";
+    if (!source.startsWith(prefix)) {
+      throw new Error(`.claude/skills/${name}/SKILL.md must start with YAML frontmatter`);
+    }
+    const end = source.indexOf("\n---\n", prefix.length);
+    if (end === -1) {
+      throw new Error(`.claude/skills/${name}/SKILL.md is missing a closing frontmatter fence`);
+    }
+    const parsed: unknown = parseDocument(source.slice(prefix.length, end)).toJS();
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      !("name" in parsed) ||
+      typeof parsed.name !== "string" ||
+      !("description" in parsed) ||
+      typeof parsed.description !== "string"
+    ) {
+      throw new Error(
+        `.claude/skills/${name}/SKILL.md frontmatter must define name and description`,
+      );
+    }
+    const manual =
+      "disable-model-invocation" in parsed && parsed["disable-model-invocation"] === true;
+    const description = manual
+      ? `${MANUAL_WORKFLOW_PREFIX}${parsed.description}`
+      : parsed.description;
+    const header = stringify({ name: parsed.name, description }, { lineWidth: 0 }).trimEnd();
+    const body = source.slice(end + "\n---\n".length);
+    outputs.push({
+      path: join(ANTIGRAVITY_SKILLS_DIR, name, "SKILL.md"),
+      text: `---\n${header}\n---\n${body}`,
+    });
+    if (manual) {
+      outputs.push({
+        path: join(ANTIGRAVITY_SKILLS_DIR, name, "agents", "openai.yaml"),
+        text: `${stringify({ policy: { allow_implicit_invocation: false } }, { lineWidth: 0 }).trimEnd()}\n`,
+      });
+    }
+  }
+  return outputs;
+}
+
 const outputs = [
   ...EVENTS.map(({ event, actions }) => ({
     path: join(HOOKS_DIR, event, "index.mts"),
@@ -377,6 +570,8 @@ const outputs = [
   })),
   { path: ANTIGRAVITY_RUNNER, text: antigravityRunnerText() },
   { path: ANTIGRAVITY_HOOKS, text: antigravityHooksText() },
+  ...antigravityRuleOutputs(),
+  ...antigravitySkillOutputs(),
   { path: join(HOOKS_DIR, "cases.generated.mts"), text: casesText() },
   { path: join(HOOKS_DIR, "ACTIONS.generated.md"), text: tableText() },
 ];

@@ -187,31 +187,50 @@ fn run() -> Result<()> {
         Command::Project { max_chars } => emit(json, &render::project_info(&ctx, max_chars)?),
         Command::Check {
             stdin_json,
+            proposals_file,
+            findings_only,
             base,
             paths,
         } => {
-            let proposed: Vec<hooks::policy::ProposedFileArg> = if stdin_json {
-                let mut raw = String::new();
-                io::stdin()
-                    .lock()
-                    .read_to_string(&mut raw)
-                    .context("reading proposed edits from stdin")?;
-                let edits: Vec<hooks::policy::ProposedFileArg> =
-                    serde_json::from_str(&raw).context("parsing proposed edits JSON array")?;
-                if edits.is_empty() {
-                    anyhow::bail!("--stdin-json requires a nonempty proposal");
-                }
-                edits
-            } else {
-                Vec::new()
-            };
-            let report = hooks::policy::check_edits_report(
+            let proposed: Vec<hooks::policy::ProposedFileArg> =
+                if let Some(proposal_path) = proposals_file {
+                    let raw = std::fs::read_to_string(&proposal_path).with_context(|| {
+                        format!("reading proposed edits from {}", proposal_path.display())
+                    })?;
+                    let edits: Vec<hooks::policy::ProposedFileArg> = serde_json::from_str(&raw)
+                        .with_context(|| {
+                            format!(
+                                "parsing proposed edits JSON array from {}",
+                                proposal_path.display()
+                            )
+                        })?;
+                    if edits.is_empty() {
+                        anyhow::bail!("--proposals-file requires a nonempty proposal");
+                    }
+                    edits
+                } else if stdin_json {
+                    let mut raw = String::new();
+                    io::stdin()
+                        .lock()
+                        .read_to_string(&mut raw)
+                        .context("reading proposed edits from stdin")?;
+                    let edits: Vec<hooks::policy::ProposedFileArg> =
+                        serde_json::from_str(&raw).context("parsing proposed edits JSON array")?;
+                    if edits.is_empty() {
+                        anyhow::bail!("--stdin-json requires a nonempty proposal");
+                    }
+                    edits
+                } else {
+                    Vec::new()
+                };
+            let report = hooks::policy::check_edits_report_filtered(
                 &repo,
                 &store,
                 &extractors,
                 proposed,
                 &paths,
                 base.as_deref(),
+                findings_only,
             )?;
             emit(json, &report)?;
             if !report.ok {

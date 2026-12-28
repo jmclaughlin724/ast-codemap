@@ -3,6 +3,20 @@ members = [".", "xtask"]
 exclude = ["fuzz"]
 resolver = "3"
 
+[workspace.dependencies]
+anyhow = "1.0.105"
+oxc = { version = "0.164", default-features = false, features = [
+  "codegen",
+  "isolated_declarations",
+  "semantic",
+] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1.2"
+tree-sitter = "0.27"
+tree-sitter-python = "0.25"
+tree-sitter-rust = "0.24"
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
@@ -27,7 +41,7 @@ wildcard_imports = "deny"
 
 [package]
 name = "ast-codemap"
-version = "0.6.1"
+version = "0.7.0"
 edition = "2024"
 rust-version = "1.100.0"
 autobenches = false
@@ -69,7 +83,7 @@ name = "codemap"
 path = "src/main.rs"
 
 [dependencies]
-anyhow = "1.0.105"
+anyhow = { workspace = true }
 blake3 = "1.8"
 cargo_metadata = "0.23"
 clap = { version = "4.6", features = ["derive"] }
@@ -92,11 +106,7 @@ icu_normalizer = { version = "2", default-features = false, features = ["compile
 ignore = "0.4"
 json-serde = "1.1"
 nodejs_package_json = "0.5"
-oxc = { version = "0.164", default-features = false, features = [
-  "codegen",
-  "isolated_declarations",
-  "semantic",
-] }
+oxc = { workspace = true }
 oxc_resolver = "11.25"
 petgraph = "0.8"
 pyproject-toml = "0.14.0"
@@ -105,20 +115,19 @@ regex = "1"
 rmcp = { version = "3.13", features = ["macros", "server", "transport-io"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
 schemars = "1.2"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde = { workspace = true }
+serde_json = { workspace = true }
 sha2 = "0.11"
 strum = { version = "0.28", features = ["derive"] }
 tokio = { version = "1", features = ["io-std", "rt", "sync"] }
-toml = "1.2"
+toml = { workspace = true }
 tower-lsp-server = { version = "0.24.0-rc.1", features = ["url-url"] }
-tree-sitter = "0.27"
+tree-sitter = { workspace = true }
 tree-sitter-bash = "0.25"
 tree-sitter-go = "0.25"
 tree-sitter-powershell = "0.26"
-tree-sitter-python = "0.25"
-tree-sitter-rust = "0.24"
-tree-sitter-tags = "0.27"
+tree-sitter-python = { workspace = true }
+tree-sitter-rust = { workspace = true }
 tsrs_core = "7.1"
 tsrs_vfs = "7.1"
 

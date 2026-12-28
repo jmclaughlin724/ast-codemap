@@ -250,3 +250,26 @@ pub(super) fn update_file_metadata(
     }
     Ok(())
 }
+
+pub(crate) fn compute_files_revision(conn: &Connection) -> Result<String> {
+    let mut digest = blake3::Hasher::new();
+    let mut stmt =
+        conn.prepare("SELECT path, hash, mtime_ns, size, extractor FROM files ORDER BY path")?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        digest.update(row.get_ref(0)?.as_str()?.as_bytes());
+        digest.update(&[0]);
+        digest.update(row.get_ref(1)?.as_blob()?);
+        digest.update(&row.get::<_, i64>(2)?.to_le_bytes());
+        digest.update(&row.get::<_, i64>(3)?.to_le_bytes());
+        if let Some(extractor) = row.get_ref(4)?.as_str_or_null()? {
+            digest.update(extractor.as_bytes());
+        }
+    }
+    Ok(digest.finalize().to_hex().to_string())
+}
+
+pub(super) fn refresh_files_revision(tx: &Transaction<'_>) -> Result<()> {
+    let revision = compute_files_revision(tx)?;
+    crate::store::set_meta(tx, "files_revision", &revision)
+}

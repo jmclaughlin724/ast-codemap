@@ -1,7 +1,6 @@
 /target
 /claude/ast-codemap/evals/results/
-/evals/claude-plugin/results/aggregate-result.json
-/evals/claude-plugin/results/report.html
+/evals/claude-plugin/results/
 .claude/plans/
 node_modules/
 .blume/

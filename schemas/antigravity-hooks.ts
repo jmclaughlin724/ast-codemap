@@ -53,11 +53,17 @@ interface AntigravitySubagentSpec {
   TypeName: string;
   Role: string;
   Prompt: string;
+  Model?: string;
   Workspace?: string;
 }
 
 export interface AntigravityInvokeSubagentArgs {
-  Subagents: AntigravitySubagentSpec[];
+  Subagents?: AntigravitySubagentSpec[];
+  TypeName?: string;
+  Role?: string;
+  Prompt?: string;
+  Model?: string;
+  Workspace?: string;
 }
 
 export interface AntigravityWriteFileArgs {

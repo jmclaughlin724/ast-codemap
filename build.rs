@@ -71,7 +71,7 @@ fn write_oxcgen_edits(out: &OsString) -> Result<(), String> {
         syn::Item::Enum(e) => e.ident != "PatchOperation",
         syn::Item::Fn(f) => !matches!(
             f.sig.ident.to_string().as_str(),
-            "fuzzy_find_and_replace" | "canonical_string" | "project_path"
+            "fuzzy_find_and_replace" | "canonical_string" | "project_path" | "confined_entry"
         ),
         _ => true,
     });

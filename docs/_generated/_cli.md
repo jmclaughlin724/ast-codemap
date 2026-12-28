@@ -178,6 +178,8 @@ Validate proposed edits or working-tree changes for structural, parse, cycle, bo
 ### **Options:**
 
 - `--stdin-json` — Read a JSON array of proposals with path and content fields. Use null to delete or an empty string for an empty file
+- `--proposals-file <PATH>` — Read a JSON array of proposals with path and content fields from a UTF-8 file instead of stdin
+- `--findings-only` — Omit advisory cohesion reviews from the summary output
 - `--base <REV>` — Compare the candidate work tree against an immutable git revision instead of only uncommitted changes
 
 ## `codemap mcp`

@@ -133,9 +133,21 @@
     },
     "AntigravityInvokeSubagentArgs": {
       "properties": {
+        "Model": {
+          "type": "string"
+        },
+        "Prompt": {
+          "type": "string"
+        },
+        "Role": {
+          "type": "string"
+        },
         "Subagents": {
           "items": {
             "properties": {
+              "Model": {
+                "type": "string"
+              },
               "Prompt": {
                 "type": "string"
               },
@@ -153,9 +165,14 @@
             "type": "object"
           },
           "type": "array"
+        },
+        "TypeName": {
+          "type": "string"
+        },
+        "Workspace": {
+          "type": "string"
         }
       },
-      "required": ["Subagents"],
       "type": "object"
     },
     "AntigravityPostInvocationInput": {

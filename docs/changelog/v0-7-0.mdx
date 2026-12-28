@@ -1,0 +1,24 @@
+---
+title: 0.7.0
+description: Support live flat Antigravity invoke_subagent payloads, Gemini-safe oxcgen_publish inputs, CLI proposal files, and 750-line Rust modules.
+type: changelog
+date: "2026-12-27T00:00:00Z"
+changelog:
+  version: 0.7.0
+  category: Breaking changes
+---
+
+Antigravity `PreToolUse` now accepts both the live flat single-subagent `invoke_subagent` payload (`{ TypeName, Role, Prompt, Model?, Workspace? }`) and the documented `Subagents` batch array with open additive fields. Invalid `.codemap.toml` files and blank or malformed known-shape payloads still fail closed cleanly without crashing; non-empty unrecognized wire shapes fail open with a queued `PostInvocation` warning instead of hard-blocking delegation.
+
+Antigravity `PreToolUse` also normalizes Gemini-safe `oxcgen_publish` inputs — both array-form `expected: [{ path, sha256 }]` and per-artifact `expectedHash` — before validating preimages, and upgrades pinned `oxcgen` compatibility to `0.8.1` (including `operationId` and duplicate-preimage rejection).
+
+`codemap check` adds `--proposals-file <PATH>` to load JSON proposal arrays from a UTF-8 file instead of stdin and `--findings-only` to omit advisory cohesion reviews from the summary output.
+
+Tree-sitter extraction now compiles queries once (`CompiledTagsQuery`) and drops the `tree-sitter-tags` dependency. JavaScript/TypeScript analysis shares a single `JsModuleView` pass, pagination cursors use an $O(1)$ `meta.files_revision` digest, and multi-workspace hook routing lives in a shared `TargetGroups` policy module.
+
+Repository automation now projects both `.agents/rules/*.md` (using Antigravity's comma-separated `globs` string frontmatter) and `.agents/skills/release/**` from `.claude/`, retires stale SchemaStore copies and tracked eval snapshots, and enforces a zero-exemption `750`-line Rust module ceiling with `#[cfg(test)]` at module bottoms across `src/`, `tests/`, and `xtask/`.
+
+## Migrating Rust callers from 0.6.x
+
+- `codemap::generated::antigravity_hooks::AntigravityInvokeSubagentArgs` gained `pub` fields `model`, `prompt`, `role`, `type_name`, and `workspace`, and `AntigravityInvokeSubagentArgsSubagentsItem` gained `pub` field `model`. Update exhaustive struct literals and patterns accordingly (or use `..` / `Default`).
+- `codemap::hooks::policy::check_edits_report` remains unchanged; callers wanting to omit advisory cohesion reviews can use `codemap::hooks::policy::check_edits_report_filtered`.
